@@ -1,12 +1,8 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0B1120,50:128C7E,100:25D366&height=180&section=header&text=WHATSAPP%20BAILEYS&fontSize=52&fontColor=FFFFFF&fontAlignY=38&desc=%40xvnsync%2Fxbaileys%20%C2%B7%20Custom%20WhatsApp%20Web%20API%20Library&descSize=15&descAlignY=58" width="100%" alt="WhatsApp Baileys" />
+# WhatsApp Baileys
 
-<a href="https://github.com/xvnsync/xbaileys">
-  <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=19&duration=3200&pause=900&color=25D366&center=true&vCenter=true&width=640&lines=WhatsApp+Web+API%2C+without+the+browser;Built-in+MessageBuilder+for+rich+messages;Modern+ESM+%C2%B7+Node.js+20%2B" alt="Typing SVG" />
-</a>
-
-<br/>
+**`@whiskeysockets/xbaileys`** — a custom WhatsApp Web API library built on top of Baileys, enhanced and modernized with a built-in MessageBuilder.
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-success?style=flat-square&labelColor=0B1120" alt="license" /></a>
@@ -14,12 +10,6 @@
   <img src="https://img.shields.io/badge/Module-ESM-F7DF1E?style=flat-square&labelColor=0B1120&logo=javascript&logoColor=black" alt="ESM" />
   <img src="https://img.shields.io/badge/MessageBuilder-v4.7-25D366?style=flat-square&labelColor=0B1120" alt="Message Builder" />
   <a href="https://github.com/xvnsync/xbaileys/stargazers"><img src="https://img.shields.io/github/stars/xvnsync/xbaileys?style=flat-square&color=25D366&labelColor=0B1120&label=Stars&logo=github&logoColor=25D366" alt="Stars" /></a>
-</p>
-
-<p>
-  <a href="https://whatsapp.com/channel/0029VbEGQYwFMqrOXqPPdz3W">
-    <img src="https://img.shields.io/badge/Join-WhatsApp%20Channel-25D366?style=for-the-badge&logo=whatsapp&logoColor=white" alt="WhatsApp Channel" />
-  </a>
 </p>
 
 </div>
@@ -47,7 +37,7 @@ It is made for building WhatsApp bots and automation tools that need more than p
 npm install @whiskeysockets/xbaileys
 ```
 
-> Requires **Node.js 20 or newer**. This package is ESM-only, so use `import`, not `require`.
+> Requires **Node.js 20 or newer**.
 
 ---
 
@@ -141,6 +131,5 @@ Released under the [MIT License](LICENSE). Use it responsibly, keep the credit, 
 
 <sub>Maintained by <a href="https://github.com/xvnsync">XvnSynC</a> · Investigated carefully. Tested honestly. Shared openly.</sub>
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:25D366,50:128C7E,100:0B1120&height=90&section=footer" width="100%" alt="Footer" />
 
 </div>

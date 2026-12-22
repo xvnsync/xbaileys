@@ -41,25 +41,10 @@ It is made for building WhatsApp bots and automation tools that need more than p
 
 ---
 
-## Highlights
-
-| Feature | Description |
-| --- | --- |
-| **No browser required** | Direct WebSocket connection to WhatsApp Web, lightweight and fast |
-| **MessageBuilder** | Build buttons, button v2, carousels, and AI rich messages with a fluent API |
-| **Pairing code & QR** | Connect with a pairing code or QR, with multi-file auth state |
-| **Groups & communities** | Create, manage, and moderate groups and communities |
-| **Newsletter & business** | Newsletter channels, catalogs, and business profile support |
-| **Media handling** | Send and download images, video, audio, documents, and stickers |
-| **VoIP module** | Optional voice-call support through the `./voip` export |
-| **TypeScript ready** | Complete `.d.ts` declarations for every public export |
-
----
-
 ## Installation
 
 ```bash
-npm install github:xvnsync/xbaileys
+npm install @whiskeysockets/xbaileys
 ```
 
 > Requires **Node.js 20 or newer**. This package is ESM-only, so use `import`, not `require`.
@@ -72,14 +57,19 @@ npm install github:xvnsync/xbaileys
 import makeWASocket, {
     useMultiFileAuthState,
     DisconnectReason
-} from "@xvnsync/xbaileys";
+} from "@whiskeysockets/xbaileys";
 
 const { state, saveCreds } = await useMultiFileAuthState("session");
 
 const sock = makeWASocket({
-    auth: state,
-    printQRInTerminal: true
+    auth: state
 });
+
+if (!sock.authState.creds.registered) {
+    const phoneNumber = "6281234567890";
+    const code = await sock.requestPairingCode(phoneNumber);
+    console.log("Pairing code:", code);
+}
 
 sock.ev.on("creds.update", saveCreds);
 
@@ -107,40 +97,6 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
         await sock.sendMessage(msg.key.remoteJid, { text: "Pong!" });
     }
 });
-```
-
----
-
-## MessageBuilder
-
-Rich and interactive messages are first-class citizens. The built-in builders are exported directly from the package:
-
-```javascript
-import { Button, Carousel, AIRich, MessageBuilder } from "@xvnsync/xbaileys";
-```
-
-- **Button / ButtonV2** — interactive reply and CTA buttons
-- **Carousel** — swipeable card messages with media and actions
-- **AIRich** — AI-style rich responses with structured content
-- **Toolkit** — helpers for composing complex message payloads
-
----
-
-## Project Structure
-
-```text
-xbaileys/
-├── WAProto/          WhatsApp protocol definitions
-├── src/
-│   ├── Socket/       WebSocket connection and socket features
-│   ├── MessageBuilder/  Buttons, carousels, AI rich messages
-│   ├── Signal/       Signal protocol and session handling
-│   ├── Store/        In-memory chat, contact, and message store
-│   ├── Types/        Public TypeScript types
-│   ├── Voip/         Optional voice-call module
-│   └── index.js      Main entry point
-├── LICENSE
-└── package.json
 ```
 
 ---

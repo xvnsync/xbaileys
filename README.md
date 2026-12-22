@@ -2,7 +2,7 @@
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0B1120,50:128C7E,100:25D366&height=180&section=header&text=WHATSAPP%20BAILEYS&fontSize=52&fontColor=FFFFFF&fontAlignY=38&desc=%40xvnsync%2Fxbaileys%20%C2%B7%20Custom%20WhatsApp%20Web%20API%20Library&descSize=15&descAlignY=58" width="100%" alt="WhatsApp Baileys" />
 
-<p><em>A custom WhatsApp Web API library built on top of Baileys — enhanced, modernized, and equipped with a built-in MessageBuilder.</em></p>
+<p><em>Open-source library for building fast, stable WhatsApp automation and integrations over WebSocket — no browser required.</em></p>
 
 <p>
   <a href="LICENSE">

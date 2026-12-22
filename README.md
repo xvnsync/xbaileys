@@ -34,7 +34,6 @@
 
 - **Telegram:** [t.me/luyatiem](https://t.me/luyatiem)
 - **Telegram Channel:** [t.me/aboutvin7x](https://t.me/aboutvin7x)
-- **WhatsApp Channel:** [whatsapp.com/channel/0029VbEGQYwFMqrOXqPPdz3W](https://whatsapp.com/channel/0029VbEGQYwFMqrOXqPPdz3W)
 
 ---
 

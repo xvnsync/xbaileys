@@ -25,6 +25,18 @@
 
 ---
 
+## Table of Contents
+
+- [About](#about)
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Creator](#creator)
+- [Contributor](#contributor)
+- [Connect](#connect)
+- [License](#license)
+
+---
+
 ## About
 
 **WhatsApp Baileys** (`@xvnsync/xbaileys`) is a custom WhatsApp Web API library built on top of the Baileys ecosystem — enhanced, modernized, and equipped with a built-in **MessageBuilder**. It talks directly to WhatsApp Web over WebSocket, so there is no browser, no Selenium, and no Puppeteer to babysit.

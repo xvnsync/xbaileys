@@ -1,70 +1,135 @@
 <div align="center">
 
-<h1>💫 @rexxhayanasidev/elaina-baileys</h1>
+# WhatsApp Baileys
 
-<p><em>A custom WhatsApp Web API library built on top of Baileys — enhanced, modernized, and equipped with a built-in MessageBuilder.</em></p>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/rexxzyid/elaina-baileys/blob/main/media/Dark-Elaina-Baileys.jpeg">
-  <source media="(prefers-color-scheme: light)" srcset="https://github.com/rexxzyid/elaina-baileys/blob/main/media/Light-Elaina-Baileys.jpeg">
-    <img alt="Elaina Baileys - Custom WhatsApp Web API Library" src="https://github.com/rexxzyid/elaina-baileys">
-  </picture>
-
-<br /><br />
+**`@whiskeysockets/xbaileys`** — a custom WhatsApp Web API library built on top of Baileys, enhanced and modernized with a built-in MessageBuilder.
 
 <p>
-  <a href="https://www.npmjs.com/package/@rexxhayanasidev/elaina-baileys">
-    <img src="https://img.shields.io/npm/v/@rexxhayanasidev/elaina-baileys?color=blueviolet&label=version&logo=npm" alt="npm version" />
-  </a>
-  <a href="https://www.npmjs.com/package/@rexxhayanasidev/elaina-baileys">
-    <img src="https://img.shields.io/npm/dt/@rexxhayanasidev/elaina-baileys?color=blueviolet&label=downloads&logo=npm" alt="npm downloads" />
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-success" alt="license" />
-  </a>
-  <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white" alt="Node.js" />
-  <img src="https://img.shields.io/badge/Module-ESM-F7DF1E?logo=javascript&logoColor=black" alt="ESM" />
-  <img src="https://img.shields.io/badge/MessageBuilder-v4.7-7F5AF0" alt="Message Builder" />
-</p>
-
-<p>
-  <a href="https://whatsapp.com/channel/0029Vb8RvQKEFeXmGnJr621s">
-    <img src="https://img.shields.io/badge/Join-WhatsApp%20Channel-25D366?logo=whatsapp&logoColor=white" alt="WhatsApp Channel" />
-  </a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-success?style=flat-square&labelColor=0B1120" alt="license" /></a>
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&labelColor=0B1120&logo=node.js&logoColor=white" alt="Node.js" />
+  <img src="https://img.shields.io/badge/Module-ESM-F7DF1E?style=flat-square&labelColor=0B1120&logo=javascript&logoColor=black" alt="ESM" />
+  <img src="https://img.shields.io/badge/MessageBuilder-v4.7-25D366?style=flat-square&labelColor=0B1120" alt="Message Builder" />
+  <a href="https://github.com/xvnsync/xbaileys/stargazers"><img src="https://img.shields.io/github/stars/xvnsync/xbaileys?style=flat-square&color=25D366&labelColor=0B1120&label=Stars&logo=github&logoColor=25D366" alt="Stars" /></a>
 </p>
 
 </div>
-
-<div align="center">
-  <img src="https://user-images.githubusercontent.com/74038190/212257468-1e9a91f1-b636-4676-a213-39d67b2d5d67.gif" width="100%" alt="Divider" />
-</div>
-
-> [!IMPORTANT]
-> **`@rexxhayanasidev/elaina-baileys`** is an unofficial WhatsApp Web API library. It is not affiliated with, authorized, maintained, sponsored, or endorsed by WhatsApp or Meta.
->
-> Please use this project responsibly and ensure compliance with WhatsApp's Terms of Service and all applicable laws.
-
-> [!NOTE]
-> * **Ecosystem & Enhancements:** This project is built upon the Baileys ecosystem, featuring custom bug fixes, compatibility adjustments, interactive message support, and a built-in `MessageBuilder`.
-> * **Experimental Features:** Features reconstructed from the WhatsApp Web bundle—along with their current verification status—are documented in [EXPERIMENTAL.md](EXPERIMENTAL.md).
-
-> [!CAUTION]
-> The previous project update channel is deprecated and no longer in use. All release notes, changelogs, and official announcements are now exclusively published through the **WhatsApp Channel** linked above.
 
 ---
 
-## 🐞 Found a Bug or Have Questions?
+> [!IMPORTANT]
+> **`xvnsync/xbaileys`** is an unofficial WhatsApp Web API library. It is not affiliated with, authorized, maintained, sponsored, or endorsed by WhatsApp or Meta.
+>
+> Please use this project responsibly and ensure compliance with WhatsApp's Terms of Service and all applicable laws.
 
-For inquiries, collaborations, bug reports, or general support, feel free to reach out through any of the following channels:
+---
 
-<p align="left">
-  <a href="mailto:rexxhayanasidev@gmail.com">
-    <img src="https://img.shields.io/badge/Email-Contact%20Me-D14836?style=for-the-badge&logo=gmail&logoColor=white" alt="Email" />
-  </a>
-  <a href="https://t.me/rexxhayanasi">
-    <img src="https://img.shields.io/badge/Telegram-Contact%20Me-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram" />
-  </a>
-  <a href="https://portofoliorexx.vercel.app">
-    <img src="https://img.shields.io/badge/Website-Maintainer-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Website Maintainer" />
-  </a>
-</p>
+## About
+
+**WhatsApp Baileys** (`@xvnsync/xbaileys`) is a custom WhatsApp Web API library built on top of the Baileys ecosystem — enhanced, modernized, and equipped with a built-in **MessageBuilder**. It talks directly to WhatsApp Web over WebSocket, so there is no browser, no Selenium, and no Puppeteer to babysit.
+
+It is made for building WhatsApp bots and automation tools that need more than plain text: interactive buttons, carousels, rich AI-style messages, newsletters, communities, and business features, all from a clean ESM codebase with full TypeScript declarations.
+
+---
+
+## Installation
+
+```bash
+npm install @whiskeysockets/baileys
+```
+
+> Requires **Node.js 20 or newer**.
+
+---
+
+## Quick Start
+
+```javascript
+import makeWASocket, {
+    useMultiFileAuthState,
+    DisconnectReason
+} from "@whiskeysockets/baileys";
+
+const { state, saveCreds } = await useMultiFileAuthState("session");
+
+const sock = makeWASocket({
+    auth: state
+});
+
+if (!sock.authState.creds.registered) {
+    const phoneNumber = "6281234567890";
+    const code = await sock.requestPairingCode(phoneNumber);
+    console.log("Pairing code:", code);
+}
+
+sock.ev.on("creds.update", saveCreds);
+
+sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
+    if (connection === "open") {
+        console.log("Connected to WhatsApp");
+    }
+    if (connection === "close") {
+        const shouldReconnect =
+            lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+        console.log("Connection closed, reconnect:", shouldReconnect);
+    }
+});
+
+sock.ev.on("messages.upsert", async ({ messages }) => {
+    const msg = messages[0];
+    if (!msg.message || msg.key.fromMe) return;
+
+    const text =
+        msg.message.conversation ||
+        msg.message.extendedTextMessage?.text ||
+        "";
+
+    if (text === "!ping") {
+        await sock.sendMessage(msg.key.remoteJid, { text: "Pong!" });
+    }
+});
+```
+
+---
+
+## Creator
+
+<div align="center">
+
+<table>
+<tr>
+<td align="center">
+<a href="https://github.com/xvnsync">
+<img src="https://github.com/xvnsync.png" width="90" height="90" alt="Melvin D Zephyrine" />
+<br/>
+<b>Melvin D Zephyrine</b>
+</a>
+<br/>
+<sub>@xvnsync · Founder · Lead Developer</sub>
+</td>
+</tr>
+</table>
+
+</div>
+
+---
+
+## Connect
+
+- **Telegram:** [t.me/luyatiem](https://t.me/luyatiem)
+- **Telegram Channel:** [t.me/aboutvin7x](https://t.me/aboutvin7x)
+- **WhatsApp Channel:** [whatsapp.com/channel/0029VbEGQYwFMqrOXqPPdz3W](https://whatsapp.com/channel/0029VbEGQYwFMqrOXqPPdz3W)
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE). Use it responsibly, keep the credit, and respect WhatsApp's Terms of Service.
+
+---
+
+<div align="center">
+
+<sub>Maintained by <a href="https://github.com/xvnsync">XvnSynC</a> · Investigated carefully. Tested honestly. Shared openly.</sub>
+
+
+</div>

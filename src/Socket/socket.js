@@ -4,16 +4,18 @@ import { randomBytes } from 'crypto';
 import { URL } from 'url';
 import { promisify } from 'util';
 import { proto } from '../../WAProto/index.js';
-import { DEF_CALLBACK_PREFIX, DEF_TAG_PREFIX, INITIAL_PREKEY_COUNT, MIN_PREKEY_COUNT, NOISE_WA_HEADER, PROCESSABLE_HISTORY_TYPES, TimeMs, UPLOAD_TIMEOUT, PAIRING_RESPONSE_GRACE_MS } from '../Defaults/index.js';
-import { NewChatMessageCappingStatusType, QueryIds, ReachoutTimelockEnforcementType } from '../Types/index.js';
+import { INITIAL_PREKEY_COUNT, MIN_PREKEY_COUNT, NOISE_WA_HEADER, PROCESSABLE_HISTORY_TYPES, TimeMs, UPLOAD_TIMEOUT, PAIRING_RESPONSE_GRACE_MS } from '../Defaults/index.js';
+import { QueryIds } from '../Types/index.js';
 import { DisconnectReason, XWAPaths } from '../Types/index.js';
-import { addTransactionCapability, aesEncryptCTR, bindWaitForConnectionUpdate, buildPairingQRData, configureSuccessfulPairing, Curve, derivePairingCodeKey, generateLoginNode, generateMdTagPrefix, generateRegistrationNode, getCodeFromWSError, getCompanionPlatformId, getErrorCodeFromStreamError, getNextPreKeysNode, makeEventBuffer, makeNoiseHandler, promiseTimeout, sanitizeBrowser, signedKeyPair, stripUsernamePrefix, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, xmppSignedPreKey } from '../public-api.js';
+import { addTransactionCapability, aesEncryptCTR, bindWaitForConnectionUpdate, buildPairingQRData, configureSuccessfulPairing, Curve, derivePairingCodeKey, generateLoginNode, generateMdTagPrefix, generateRegistrationNode, getCodeFromWSError, getErrorCodeFromStreamError, getNextPreKeysNode, getPairingCodePlatform, makeEventBuffer, makeNoiseHandler, promiseTimeout, sanitizeBrowser, signedKeyPair, stripUsernamePrefix, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, xmppSignedPreKey } from '../public-api.js';
 import { assertNodeErrorFree, binaryNodeToString, encodeBinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, isHostedLidUser, isLidUser, jidDecode, jidEncode, jidNormalizedUser, S_WHATSAPP_NET } from '../WABinary/index.js';
 import { BinaryInfo } from '../WAM/BinaryInfo.js';
 import { USyncQuery, USyncUser } from '../WAUSync/index.js';
 import { WebSocketClient } from './Client/index.js';
 import { executeWMexQuery } from './mex.js';
 import { isAndroidBrowser } from '../internal/android-browser.js';
+import { emitFrameCallbacks } from './frame-callbacks.js';
+import { buildAccountStatus, parseAccountFailure, parseNewChatMessageCap, parseReachoutTimelock } from './account-health.js';
 
 export const makeSocket = (config) => {
     const { waWebSocketUrl, connectTimeoutMs, logger, keepAliveIntervalMs, browser: configuredBrowser, auth: authState, printQRInTerminal, defaultQueryTimeoutMs, transactionOpts, qrTimeout, pairingCodeTimeoutMs, makeSignalRepository } = config;
@@ -21,6 +23,9 @@ export const makeSocket = (config) => {
     config.browser = browser;
     const publicWAMBuffer = new BinaryInfo();
     let serverTimeOffsetMs = 0;
+    let lastAccountFailure = null;
+    let lastReachoutTimeLock = null;
+    let lastMessageCap = null;
     const uqTagId = generateMdTagPrefix();
     const generateMessageTag = () => `${uqTagId}${epoch++}`;
     if (printQRInTerminal) {
@@ -34,12 +39,13 @@ export const makeSocket = (config) => {
     if (syncDisabled) {
         logger.warn('⚠️ DANGER: DISABLING ALL SYNC BY shouldSyncHistoryMsg PREVENTS BAILEYS FROM ACCESSING INITIAL LID MAPPINGS, LEADING TO INSTABILIY AND SESSION ERRORS');
     }
-    const url = typeof waWebSocketUrl === 'string' ? new URL(waWebSocketUrl) : waWebSocketUrl;
+    const url = new URL(waWebSocketUrl);
     if (config.mobile || url.protocol === 'tcp:') {
         throw new Boom('Mobile API is not supported anymore', { statusCode: DisconnectReason.loggedOut });
     }
-    if (url.protocol === 'wss:' && authState?.creds?.routingInfo) {
-        url.searchParams.append('ED', authState.creds.routingInfo.toString('base64url'));
+    const route = authState?.creds?.routingInfo;
+    if (url.href === 'wss://web.whatsapp.com/ws/chat' && Buffer.isBuffer(route) && route.length) {
+        url.searchParams.set('ED', route.toString('base64url'));
     }
 
     const ephemeralKeyPair = Curve.generateKeyPair();
@@ -369,6 +375,7 @@ export const makeSocket = (config) => {
     let lastDateRecv;
     let epoch = 1;
     let keepAliveReq;
+    let keepAliveGeneration = 0;
     let qrTimer;
     let refreshPairingQR;
     let closed = false;
@@ -571,30 +578,12 @@ export const makeSocket = (config) => {
         await noise.decodeFrame(data, frame => {
 
             lastDateRecv = new Date();
-            let anyTriggered = false;
-            anyTriggered = ws.emit('frame', frame);
-
-            if (!(frame instanceof Uint8Array)) {
-                const msgId = frame.attrs.id;
-                if (logger.level === 'trace') {
-                    logger.trace({ xml: binaryNodeToString(frame), msg: 'recv xml' });
-                }
-
-                anyTriggered = ws.emit(`${DEF_TAG_PREFIX}${msgId}`, frame) || anyTriggered;
-
-                const l0 = frame.tag;
-                const l1 = frame.attrs || {};
-                const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : '';
-                for (const key of Object.keys(l1)) {
-                    anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered;
-                    anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered;
-                    anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered;
-                }
-                anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered;
-                anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered;
-                if (!anyTriggered && logger.level === 'debug') {
-                    logger.debug({ unhandled: true, msgId, fromMe: false, frame }, 'communication recv');
-                }
+            if (!(frame instanceof Uint8Array) && logger.level === 'trace') {
+                logger.trace({ xml: binaryNodeToString(frame), msg: 'recv xml' });
+            }
+            const anyTriggered = emitFrameCallbacks(ws, frame);
+            if (!anyTriggered && !(frame instanceof Uint8Array) && logger.level === 'debug') {
+                logger.debug({ unhandled: true, msgId: frame.attrs?.id, fromMe: false, frame }, 'communication recv');
             }
         });
     };
@@ -604,6 +593,7 @@ export const makeSocket = (config) => {
             return;
         }
         closed = true;
+        keepAliveGeneration += 1;
         failConnectionReady(error);
         logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed');
         clearInterval(keepAliveReq);
@@ -627,13 +617,22 @@ export const makeSocket = (config) => {
                 logger.error({ err }, 'error in socket end handler');
             }
         }
-        ev.emit('connection.update', {
+        const closeUpdate = {
             connection: 'close',
             lastDisconnect: {
                 error,
                 date: new Date()
             }
-        });
+        };
+        if (error?.failure) {
+            closeUpdate.accountFailure = error.failure;
+            closeUpdate.accountStatus = buildAccountStatus({
+                failure: error.failure,
+                reachoutTimeLock: lastReachoutTimeLock,
+                capping: lastMessageCap
+            });
+        }
+        ev.emit('connection.update', closeUpdate);
         ev.removeAllListeners('connection.update');
         ev.destroy();
     };
@@ -658,34 +657,37 @@ export const makeSocket = (config) => {
             ws.off('error', onClose);
         });
     };
-    const startKeepAliveRequest = () => (keepAliveReq = setInterval(() => {
-        if (!lastDateRecv) {
-            lastDateRecv = new Date();
-        }
-        const diff = Date.now() - lastDateRecv.getTime();
+    const startKeepAliveRequest = () => {
+        clearInterval(keepAliveReq);
+        const generation = ++keepAliveGeneration;
+        keepAliveReq = setInterval(() => {
+            if (!lastDateRecv) {
+                lastDateRecv = new Date();
+            }
+            const diff = Date.now() - lastDateRecv.getTime();
 
-        if (diff > keepAliveIntervalMs + 5000) {
-            void end(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }));
-        }
-        else if (ws.isOpen) {
-
-            query({
-                tag: 'iq',
-                attrs: {
-                    id: generateMessageTag(),
-                    to: S_WHATSAPP_NET,
-                    type: 'get',
-                    xmlns: 'w:p'
-                },
-                content: [{ tag: 'ping', attrs: {} }]
-            }).catch(err => {
-                logger.error({ trace: err.stack }, 'error in sending keep alive');
-            });
-        }
-        else {
-            logger.warn('keep alive called when WS not open');
-        }
-    }, keepAliveIntervalMs));
+            if (diff > keepAliveIntervalMs + 5000) {
+                void end(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }));
+            }
+            else if (ws.isOpen) {
+                const id = generateMessageTag();
+                const ping = {
+                    tag: 'iq',
+                    attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
+                    content: [{ tag: 'ping', attrs: {} }]
+                };
+                Promise.all([waitForMessage(id, keepAliveIntervalMs + 5000), sendNode(ping)]).catch(err => {
+                    logger.error({ trace: err.stack }, 'error in sending keep alive');
+                    if (generation === keepAliveGeneration && !closed) {
+                        void end(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }));
+                    }
+                });
+            }
+            else {
+                logger.warn('keep alive called when WS not open');
+            }
+        }, keepAliveIntervalMs);
+    };
 
     const sendPassiveIq = (tag) => query({
         tag: 'iq',
@@ -755,9 +757,10 @@ export const makeSocket = (config) => {
                 data: { phoneNumber }
             });
         }
-        // Default pairing code (dipakai kalau caller tidak kirim customPairingCode sendiri)
+        // Default pairing code (used whenever the caller doesn't pass its own customPairingCode)
         const DEFAULT_PAIRING_CODE = 'XVINSYNC';
         const pairingCode = customPairingCode ?? DEFAULT_PAIRING_CODE;
+        const spoofAndroid = !!config.viewOnce?.spoofAndroid;
         if (pairingCode.length !== 8) {
             throw new Error('Custom pairing code must be exactly 8 chars');
         }
@@ -780,6 +783,7 @@ export const makeSocket = (config) => {
         authState.creds.me = me;
         ev.emit('creds.update', authState.creds);
         let response;
+        const pairingPlatform = getPairingCodePlatform(browser, spoofAndroid);
         try {
             response = await query({
                 tag: 'iq',
@@ -811,17 +815,17 @@ export const makeSocket = (config) => {
                             {
                                 tag: 'companion_platform_id',
                                 attrs: {},
-                                content: getCompanionPlatformId(browser)
+                                content: pairingPlatform.id
                             },
                             {
                                 tag: 'companion_platform_display',
                                 attrs: {},
-                                content: `${browser[1]} (${browser[0]})`
+                                content: pairingPlatform.display
                             },
                             {
                                 tag: 'link_code_pairing_nonce',
                                 attrs: {},
-                                content: new Uint8Array(1)
+                                content: spoofAndroid ? new Uint8Array(0) : new Uint8Array(1)
                             }
                         ]
                     }
@@ -915,9 +919,10 @@ export const makeSocket = (config) => {
         const refNodes = getBinaryNodeChildren(pairDeviceNode, 'ref');
         const noiseKeyB64 = Buffer.from(creds.noiseKey.public).toString('base64');
         const identityKeyB64 = Buffer.from(creds.signedIdentityKey.public).toString('base64');
+        const spoofAndroid = !!config.viewOnce?.spoofAndroid;
         let currentRef;
         const renderQR = (ref) => {
-            const qr = buildPairingQRData(ref, noiseKeyB64, identityKeyB64, creds.advSecretKey, browser);
+            const qr = buildPairingQRData(ref, noiseKeyB64, identityKeyB64, creds.advSecretKey, browser, spoofAndroid);
             ev.emit('connection.update', { qr });
         };
         refreshPairingQR = () => {
@@ -1013,6 +1018,7 @@ export const makeSocket = (config) => {
         logger.info('opened connection to WA');
         clearTimeout(qrTimer);
         ev.emit('creds.update', { me: { ...authState.creds.me, lid: node.attrs.lid } });
+        lastAccountFailure = null;
         ev.emit('connection.update', { connection: 'open' });
         void sendUnifiedSession();
         if (node.attrs.lid && authState.creds.me?.id) {
@@ -1047,8 +1053,18 @@ export const makeSocket = (config) => {
     });
 
     ws.on('CB:failure', (node) => {
-        const reason = +(node.attrs.reason || 500);
-        void end(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }));
+        const failure = parseAccountFailure(node);
+        lastAccountFailure = failure;
+        ev.emit('account.failure', failure);
+        const error = new Boom('Connection Failure', {
+            statusCode: failure.reason,
+            data: {
+                ...(node.attrs || {}),
+                failure
+            }
+        });
+        error.failure = failure;
+        void end(error);
     });
     ws.on('CB:ib,,downgrade_webclient', () => {
         void end(new Boom('Multi-device beta not joined', { statusCode: DisconnectReason.multideviceMismatch }));
@@ -1152,44 +1168,47 @@ export const makeSocket = (config) => {
 
     const fetchAccountReachoutTimelock = async () => {
         const queryResult = await executeWMexQuery({}, QueryIds.REACHOUT_TIMELOCK, XWAPaths.xwa2_fetch_account_reachout_timelock, query, generateMessageTag);
-        const result = {
-            isActive: !!queryResult?.is_active,
-            timeEnforcementEnds: queryResult?.time_enforcement_ends && queryResult?.time_enforcement_ends !== '0'
-                ? new Date(parseInt(queryResult.time_enforcement_ends, 10) * 1000)
-                : undefined,
-            enforcementType: queryResult?.enforcement_type ?? ReachoutTimelockEnforcementType.DEFAULT
-        };
+        const result = parseReachoutTimelock(queryResult);
+        lastReachoutTimeLock = result;
         ev.emit('connection.update', { reachoutTimeLock: result });
         return result;
     };
 
     const fetchNewChatMessageCap = async () => {
         const response = await executeWMexQuery({ input: { type: 'INDIVIDUAL_NEW_CHAT_THREAD' } }, QueryIds.MESSAGE_CAPPING_INFO, XWAPaths.xwa2_message_capping_info, query, generateMessageTag);
-        const toNumber = (value) => {
-            const parsed = Number.parseInt(String(value ?? ''), 10);
-            return Number.isFinite(parsed) ? parsed : undefined;
-        };
-        const totalQuota = toNumber(response?.total_quota);
-        const usedQuota = toNumber(response?.used_quota);
-        const status = response?.capping_status ?? NewChatMessageCappingStatusType.NONE;
-        const unlimited = totalQuota === undefined || totalQuota < 0;
-        return {
-            status,
-            capped: status === NewChatMessageCappingStatusType.CAPPED,
-            warned: status === NewChatMessageCappingStatusType.FIRST_WARNING || status === NewChatMessageCappingStatusType.SECOND_WARNING,
-            unlimited,
-            totalQuota,
-            usedQuota,
-            remaining: unlimited ? null : Math.max(totalQuota - (usedQuota ?? 0), 0),
-            cycleStart: toNumber(response?.cycle_start_timestamp),
-            cycleEnd: toNumber(response?.cycle_end_timestamp),
-            serverTime: toNumber(response?.server_sent_timestamp),
-            oteStatus: response?.ote_status,
-            mvStatus: response?.mv_status,
-            subscriptionStatus: response?.subscription_status,
-            response
-        };
+        const result = parseNewChatMessageCap(response);
+        lastMessageCap = result;
+        return result;
     };
+
+    const getAccountStatus = async ({ refresh = true } = {}) => {
+        if (refresh && !lastAccountFailure) {
+            const results = await Promise.allSettled([
+                fetchAccountReachoutTimelock(),
+                fetchNewChatMessageCap()
+            ]);
+            if (results[0].status === 'fulfilled') {
+                lastReachoutTimeLock = results[0].value;
+            }
+            if (results[1].status === 'fulfilled') {
+                lastMessageCap = results[1].value;
+            }
+        }
+        return buildAccountStatus({
+            failure: lastAccountFailure,
+            reachoutTimeLock: lastReachoutTimeLock,
+            capping: lastMessageCap
+        });
+    };
+    const getAccountFailure = () => lastAccountFailure;
+    const clearAccountFailure = () => {
+        lastAccountFailure = null;
+    };
+    ev.on('connection.update', (update) => {
+        if (update?.reachoutTimeLock) {
+            lastReachoutTimeLock = parseReachoutTimelock(update.reachoutTimeLock);
+        }
+    });
     return {
         type: 'md',
         ws,
@@ -1229,7 +1248,10 @@ export const makeSocket = (config) => {
         getLIDForUsername,
         getUsernameForLID,
         fetchAccountReachoutTimelock,
-        fetchNewChatMessageCap
+        fetchNewChatMessageCap,
+        getAccountStatus,
+        getAccountFailure,
+        clearAccountFailure
     };
 };
 

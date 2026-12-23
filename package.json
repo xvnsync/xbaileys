@@ -39,9 +39,7 @@
   "files": [
     "src/**/*",
     "WAProto/**/*",
-    "engine-requirements.js",
-    "NOTICE.md",
-    "EXPERIMENTAL.md"
+    "engine-requirements.js"
   ],
   "keywords": [
     "automation",

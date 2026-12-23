@@ -125,5 +125,27 @@ export declare const buildTemplateButtons: (buttons: TemplateContent['buttons'])
 export declare const buildListSections: (sections: InteractiveSection[]) => unknown[];
 export declare const buildNativeFlowResponse: (options: NativeFlowResponseContent) => proto.Message.IInteractiveResponseMessage;
 export declare const getNativeFlowName: (content: unknown) => string | undefined;
-export declare const getBizNodeForMessage: (message: unknown) => { tag: string; attrs: Record<string, string>; content?: unknown[] } | undefined;
+export type NativeFlowMetadataOptions = {
+    well_version?: string | number;
+    flow_message_version?: string | number;
+};
+export type NativeFlowNodeOptions = {
+    nativeFlowName?: string;
+    nativeFlowMetadata?: NativeFlowMetadataOptions;
+    logger?: { warn?: (context: unknown, message?: string) => void };
+};
+export declare const getNativeFlowEnvelope: (content: unknown, options?: NativeFlowNodeOptions) => {
+    name: string | undefined;
+    version: string;
+    ctaCopy: boolean;
+    metadata: Record<string, string>;
+};
+export declare const getNativeFlowNode: (envelope: {
+    name: string | undefined;
+    version: string;
+    ctaCopy: boolean;
+    metadata?: Record<string, string>;
+}) => { tag: string; attrs: Record<string, string>; content?: unknown[] };
+export declare const unwrapMessageContent: (content: any) => any;
+export declare const getBizNodeForMessage: (message: unknown, options?: NativeFlowNodeOptions) => { tag: string; attrs: Record<string, string>; content?: unknown[] } | undefined;
 export declare const getInteractiveResponse: (message: unknown) => InteractiveResponse | undefined;

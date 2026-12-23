@@ -79,12 +79,15 @@ export function makeCacheableSignalKeyStore(store, logger, _cache) {
 }
 
 export const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetweenTriesMs }) => {
+    const owner = Symbol('transaction-owner');
+    const currentContext = () => txStorage.getStore()?.get(owner);
 
     const keyQueues = new Map();
 
     const txMutexes = new Map();
     const txMutexRefCounts = new Map();
     const txReadMutexes = new Map();
+    const txReadMutexRefCounts = new Map();
 
     const preKeyManager = new PreKeyManager(state, logger);
 
@@ -106,8 +109,26 @@ export const addTransactionCapability = (state, logger, { maxCommitRetries, dela
     function getTxReadMutex(key) {
         if (!txReadMutexes.has(key)) {
             txReadMutexes.set(key, new Mutex());
+            txReadMutexRefCounts.set(key, 0);
         }
+        txReadMutexRefCounts.set(key, (txReadMutexRefCounts.get(key) ?? 0) + 1);
         return txReadMutexes.get(key);
+    }
+
+    function releaseTxReadMutex(key) {
+        const count = (txReadMutexRefCounts.get(key) ?? 1) - 1;
+        if (count > 0) {
+            txReadMutexRefCounts.set(key, count);
+            return;
+        }
+        const mutex = txReadMutexes.get(key);
+        if (mutex && !mutex.isLocked()) {
+            txReadMutexes.delete(key);
+            txReadMutexRefCounts.delete(key);
+        }
+        else {
+            txReadMutexRefCounts.set(key, 0);
+        }
     }
 
     function acquireTxMutexRef(key) {
@@ -129,7 +150,8 @@ export const addTransactionCapability = (state, logger, { maxCommitRetries, dela
     }
 
     function isInTransaction() {
-        return !!txStorage.getStore();
+        const ctx = currentContext();
+        return !!(ctx && !ctx.closed);
     }
 
     async function commitWithRetry(mutations) {
@@ -156,26 +178,36 @@ export const addTransactionCapability = (state, logger, { maxCommitRetries, dela
     }
     return {
         get: async (type, ids) => {
-            const ctx = txStorage.getStore();
-            if (!ctx) {
+            const ctx = currentContext();
+            if (!ctx || ctx.closed) {
 
                 return state.get(type, ids);
             }
 
             const cached = ctx.cache[type] || {};
             const missing = ids.filter(id => !(id in cached));
+            let fetched;
             if (missing.length > 0) {
                 ctx.dbQueries++;
                 logger.trace({ type, count: missing.length }, 'fetching missing keys in transaction');
-                const fetched = await getTxReadMutex(type).runExclusive(() => state.get(type, missing));
+                try {
+                    fetched = await getTxReadMutex(type).runExclusive(() => state.get(type, missing));
+                }
+                finally {
+                    releaseTxReadMutex(type);
+                }
 
-                ctx.cache[type] = ctx.cache[type] || {};
-                Object.assign(ctx.cache[type], fetched);
+                if (!ctx.closed) {
+                    ctx.cache[type] = ctx.cache[type] || {};
+                    Object.assign(ctx.cache[type], fetched);
+                }
             }
 
             const result = {};
             for (const id of ids) {
-                const value = ctx.cache[type]?.[id];
+                const value = ctx.closed
+                    ? (id in cached ? cached[id] : fetched?.[id])
+                    : ctx.cache[type]?.[id];
                 if (value !== undefined && value !== null) {
                     result[id] = value;
                 }
@@ -183,8 +215,8 @@ export const addTransactionCapability = (state, logger, { maxCommitRetries, dela
             return result;
         },
         set: async (data) => {
-            const ctx = txStorage.getStore();
-            if (!ctx) {
+            const ctx = currentContext();
+            if (!ctx || ctx.closed) {
 
                 const types = Object.keys(data);
 
@@ -195,35 +227,46 @@ export const addTransactionCapability = (state, logger, { maxCommitRetries, dela
                     }
                 }
 
-                await Promise.all(types.map(type => getQueue(type).add(async () => {
-                    const typeData = { [type]: data[type] };
-                    await state.set(typeData);
-                })));
+                await Promise.all(types.map(type => {
+                    const queue = getQueue(type);
+                    return queue.add(async () => {
+                        const typeData = { [type]: data[type] };
+                        await state.set(typeData);
+                    }).finally(() => {
+                        if (queue.size === 0 && queue.pending === 0 && keyQueues.get(type) === queue) {
+                            keyQueues.delete(type);
+                        }
+                    });
+                }));
                 return;
             }
 
+            const { cache, mutations } = ctx;
             logger.trace({ types: Object.keys(data) }, 'caching in transaction');
             for (const key_ in data) {
                 const key = key_;
 
-                ctx.cache[key] = ctx.cache[key] || {};
-                ctx.mutations[key] = ctx.mutations[key] || {};
+                cache[key] = cache[key] || {};
+                mutations[key] = mutations[key] || {};
 
                 if (key === 'pre-key') {
-                    await preKeyManager.processOperations(data, key, ctx.cache, ctx.mutations, true);
+                    await preKeyManager.processOperations(data, key, cache, mutations, true);
                 }
                 else {
 
-                    Object.assign(ctx.cache[key], data[key]);
-                    Object.assign(ctx.mutations[key], data[key]);
+                    Object.assign(cache[key], data[key]);
+                    Object.assign(mutations[key], data[key]);
                 }
+            }
+            if (ctx.closed && ctx.committed && Object.keys(mutations).length > 0) {
+                await state.set(mutations);
             }
         },
         isInTransaction,
         transaction: async (work, key) => {
-            const existing = txStorage.getStore();
+            const existing = currentContext();
 
-            if (existing) {
+            if (existing && !existing.closed) {
                 logger.trace('reusing existing transaction context');
                 return work();
             }
@@ -235,19 +278,29 @@ export const addTransactionCapability = (state, logger, { maxCommitRetries, dela
                     const ctx = {
                         cache: {},
                         mutations: {},
-                        dbQueries: 0
+                        dbQueries: 0,
+                        closed: false,
+                        committed: false
                     };
                     logger.trace('entering transaction');
                     try {
-                        const result = await txStorage.run(ctx, work);
+                        const contexts = new Map(txStorage.getStore());
+                        contexts.set(owner, ctx);
+                        const result = await txStorage.run(contexts, work);
 
                         await commitWithRetry(ctx.mutations);
+                        ctx.committed = true;
                         logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed');
                         return result;
                     }
                     catch (error) {
                         logger.error({ error }, 'transaction failed, rolling back');
                         throw error;
+                    }
+                    finally {
+                        ctx.closed = true;
+                        ctx.cache = {};
+                        ctx.mutations = {};
                     }
                 });
             }

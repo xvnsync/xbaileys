@@ -1,4 +1,5 @@
 /* Elaina Baileys maintained distribution. Upstream notices and license are preserved in LICENSE and NOTICE.md. */
+import type { NativeFlowNodeOptions } from '../messages/interactive.js';
 export function binaryNodeToString(node: any, i?: number): any;
 export function getBinaryNodeChildren(node: any, childTag: any): any;
 export function getBinaryNodeChild(node: any, childTag: any): any;
@@ -15,63 +16,33 @@ export function getBinaryNodeMessages({ content }: {
 }): {
     [k: string]: any;
 }[];
-export function getBizBinaryNode(message: any): {
+export function getBizBinaryNode(message: any, options?: NativeFlowNodeOptions): {
     tag: string;
     attrs: {
         actual_actors: string;
         host_storage: string;
         privacy_mode_ts: string;
+        native_flow_name?: string;
     };
-    content: ({
+    content: {
         tag: string;
         attrs: {
-            decision_id: any;
-            source_type: string;
-        };
-        content: {
-            tag: string;
-            attrs: {
-                value: string;
-            };
-        }[];
-    } | {
-        tag: string;
-        attrs: {
-            type: string;
+            type?: string;
             v: string;
+            name?: string;
+            well_version?: string;
+            flow_message_version?: string;
         };
-        content: {
+        content?: {
             tag: string;
             attrs: {
-                v: string;
-                name: any;
+                v?: string;
+                name?: string;
             };
+            content?: {
+                tag: string;
+                attrs: Record<string, string>;
+            }[];
         }[];
-    })[];
-} | {
-    tag: string;
-    attrs: {
-        actual_actors: string;
-        host_storage: string;
-        privacy_mode_ts: string;
-    };
-    content: ({
-        tag: string;
-        attrs: {
-            decision_id: any;
-            source_type: string;
-        };
-        content: {
-            tag: string;
-            attrs: {
-                value: string;
-            };
-        }[];
-    } | {
-        tag: string;
-        attrs: {
-            v: string;
-            type: string;
-        };
-    })[];
+    }[];
 };

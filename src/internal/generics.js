@@ -2,7 +2,7 @@
 import { Boom } from '@hapi/boom';
 import { createHash, randomBytes, randomFillSync } from 'crypto';
 import { proto } from '../../WAProto/index.js';
-const baileysVersion = [2, 3000, 1058812918];
+const baileysVersion = [2, 3000, 1060351748];
 import { DisconnectReason } from '../Types/index.js';
 import { getAllBinaryNodeChildren } from '../WABinary/index.js';
 import { sha256 } from '../crypto/index.js';
@@ -143,10 +143,10 @@ export const generateMessageIDV2 = (userId) => {
     }
     randomFillSync(data, 28, 16);
     const hash = createHash('sha256').update(data).digest();
-    return 'XVNSYNC' + hash.toString('hex', 0, 9).toUpperCase();
+    return 'XV1N' + hash.toString('hex', 0, 9).toUpperCase();
 };
 
-export const generateMessageID = () => 'XVNSYNC' + randomBytes(8).toString('hex').toUpperCase();
+export const generateMessageID = () => 'XV1N' + randomBytes(8).toString('hex').toUpperCase();
 export function bindWaitForEvent(ev, event) {
     return async (check, timeoutMs) => {
         let listener;
@@ -274,7 +274,10 @@ const CODE_MAP = {
 export const getErrorCodeFromStreamError = (node) => {
     const [reasonNode] = getAllBinaryNodeChildren(node);
     let reason = reasonNode?.tag || 'unknown';
-    const statusCode = +(node.attrs.code || CODE_MAP[reason] || DisconnectReason.badSession);
+    let statusCode = +(node.attrs.code || CODE_MAP[reason] || DisconnectReason.badSession);
+    if (reason === 'ack' && statusCode === DisconnectReason.badSession) {
+        statusCode = DisconnectReason.connectionClosed;
+    }
     if (statusCode === DisconnectReason.restartRequired) {
         reason = 'restart required';
     }

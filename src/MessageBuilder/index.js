@@ -1,3 +1,4 @@
+/* elaina-baileys by RexxHayanasi — https://github.com/rexxzyid/elaina-baileys — @rexxhayanasidev/elaina-baileys. Credit must not be removed. See LICENSE and NOTICE.md. */
 /**
  * Do not remove this watermark.
  *
@@ -30,6 +31,7 @@
 const VERSION = '4.7';
 
 import { generateWAMessageFromContent, prepareWAMessageMedia } from '../messages/build.js';
+import { getBizNodeForMessage } from '../messages/interactive.js';
 import { generateMessageIDV2 } from '../internal/generics.js';
 import * as crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -1015,21 +1017,12 @@ class Button extends BaseBuilder {
 
 	async send(jid, { messageId, additionalNodes = [], ...options } = {}) {
 		const msg = await this.build(jid, { messageId, ...options });
+		const bizNode = getBizNodeForMessage(msg.message, { logger: this.#client?.logger });
 
 		await this.#client.relayMessage(msg.key.remoteJid, msg.message, {
 			messageId: msg.key.id,
 			additionalNodes: [
-				{
-					tag: 'biz',
-					attrs: {},
-					content: [
-						{
-							tag: 'interactive',
-							attrs: { type: 'native_flow', v: '1' },
-							content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
-						},
-					],
-				},
+				bizNode,
 				...additionalNodes,
 			],
 			...options,
@@ -1183,21 +1176,22 @@ class ButtonV2 extends BaseBuilder {
 	async send(jid, { messageId, additionalNodes = [], ...options } = {}) {
 		if (this._buttons.length < 1) throw new Error('ButtonV2 requires at least one button');
 		const msg = await this.build(jid, { messageId, ...options });
+		const bizNode = getBizNodeForMessage(msg.message, { logger: this.#client?.logger }) ?? {
+			tag: 'biz',
+			attrs: {},
+			content: [
+				{
+					tag: 'interactive',
+					attrs: { type: 'native_flow', v: '1' },
+					content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+				},
+			],
+		};
 
 		await this.#client.relayMessage(msg.key.remoteJid, msg.message, {
 			messageId: msg.key.id,
 			additionalNodes: [
-				{
-					tag: 'biz',
-					attrs: {},
-					content: [
-						{
-							tag: 'interactive',
-							attrs: { type: 'native_flow', v: '1' },
-							content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
-						},
-					],
-				},
+				bizNode,
 				...additionalNodes,
 			],
 			...options,
@@ -1301,21 +1295,22 @@ class Carousel extends BaseBuilder {
 
 	async send(jid, { messageId, additionalNodes = [], ...options } = {}) {
 		const msg = this.build(jid, { messageId, ...options });
+		const bizNode = getBizNodeForMessage(msg.message, { logger: this.#client?.logger }) ?? {
+			tag: 'biz',
+			attrs: {},
+			content: [
+				{
+					tag: 'interactive',
+					attrs: { type: 'native_flow', v: '1' },
+					content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+				},
+			],
+		};
 
 		await this.#client.relayMessage(msg.key.remoteJid, msg.message, {
 			messageId: msg.key.id,
 			additionalNodes: [
-				{
-					tag: 'biz',
-					attrs: {},
-					content: [
-						{
-							tag: 'interactive',
-							attrs: { type: 'native_flow', v: '1' },
-							content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
-						},
-					],
-				},
+				bizNode,
 				...additionalNodes,
 			],
 			...options,

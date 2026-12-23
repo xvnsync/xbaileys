@@ -3,10 +3,11 @@ import { Boom } from '@hapi/boom';
 import { proto } from '../../WAProto/index.js';
 import { WAMessageStubType } from '../Types/index.js';
 import { getContentType, normalizeMessageContent } from './build.js';
-import { areJidsSameUser, isHostedLidUser, isHostedPnUser, isJidBroadcast, isJidStatusBroadcast, isLidUser, jidDecode, jidEncode, jidNormalizedUser } from '../WABinary/index.js';
+import { areJidsSameUser, isHostedLidUser, isHostedPnUser, isJidBroadcast, isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, jidDecode, jidEncode, jidNormalizedUser } from '../WABinary/index.js';
 import { aesDecryptGCM, hmacSign } from '../crypto/index.js';
 import { getKeyAuthor, toNumber } from '../internal/generics.js';
 import { downloadAndProcessHistorySyncNotification } from '../chat/history.js';
+import { decryptAddon } from '@rexxhayanasidev/wangcap-id-bridge';
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from '../protocol/tc-token.js';
 const REAL_MSG_STUB_TYPES = new Set([
     WAMessageStubType.CALL_MISSED_GROUP_VIDEO,
@@ -133,57 +134,55 @@ export const getChatId = ({ remoteJid, participant, fromMe }) => {
     return remoteJid;
 };
 
+const decryptAddonMessage = ({ encPayload, encIv }, { msgId, creatorJid, encKey, senderJid, useCase, aad }) => {
+    try {
+        return decryptAddon(new Uint8Array(encPayload), new Uint8Array(encIv), new Uint8Array(encKey), msgId, creatorJid, senderJid, useCase);
+    }
+    catch {
+        const sign = Buffer.concat([
+            Buffer.from(msgId),
+            Buffer.from(creatorJid),
+            Buffer.from(senderJid),
+            Buffer.from(useCase),
+            new Uint8Array([1])
+        ]);
+        const key0 = hmacSign(encKey, new Uint8Array(32), 'sha256');
+        const decKey = hmacSign(sign, key0, 'sha256');
+        return aesDecryptGCM(encPayload, decKey, encIv, aad);
+    }
+};
 export function decryptPollVote({ encPayload, encIv }, { pollCreatorJid, pollMsgId, pollEncKey, voterJid }) {
-    const sign = Buffer.concat([
-        toBinary(pollMsgId),
-        toBinary(pollCreatorJid),
-        toBinary(voterJid),
-        toBinary('Poll Vote'),
-        new Uint8Array([1])
-    ]);
-    const key0 = hmacSign(pollEncKey, new Uint8Array(32), 'sha256');
-    const decKey = hmacSign(sign, key0, 'sha256');
-    const aad = toBinary(`${pollMsgId}\u0000${voterJid}`);
-    const decrypted = aesDecryptGCM(encPayload, decKey, encIv, aad);
+    const decrypted = decryptAddonMessage({ encPayload, encIv }, {
+        msgId: pollMsgId,
+        creatorJid: pollCreatorJid,
+        encKey: pollEncKey,
+        senderJid: voterJid,
+        useCase: 'Poll Vote',
+        aad: Buffer.from(`${pollMsgId}\u0000${voterJid}`)
+    });
     return proto.Message.PollVoteMessage.decode(decrypted);
-    function toBinary(txt) {
-        return Buffer.from(txt);
-    }
 }
-
 export function decryptEventResponse({ encPayload, encIv }, { eventCreatorJid, eventMsgId, eventEncKey, responderJid }) {
-    const sign = Buffer.concat([
-        toBinary(eventMsgId),
-        toBinary(eventCreatorJid),
-        toBinary(responderJid),
-        toBinary('Event Response'),
-        new Uint8Array([1])
-    ]);
-    const key0 = hmacSign(eventEncKey, new Uint8Array(32), 'sha256');
-    const decKey = hmacSign(sign, key0, 'sha256');
-    const aad = toBinary(`${eventMsgId}\u0000${responderJid}`);
-    const decrypted = aesDecryptGCM(encPayload, decKey, encIv, aad);
+    const decrypted = decryptAddonMessage({ encPayload, encIv }, {
+        msgId: eventMsgId,
+        creatorJid: eventCreatorJid,
+        encKey: eventEncKey,
+        senderJid: responderJid,
+        useCase: 'Event Response',
+        aad: Buffer.from(`${eventMsgId}\u0000${responderJid}`)
+    });
     return proto.Message.EventResponseMessage.decode(decrypted);
-    function toBinary(txt) {
-        return Buffer.from(txt);
-    }
 }
 export function decryptMessageEdit({ encPayload, encIv }, { originalSenderJid, originalMsgId, editEncKey, editorJid }) {
-    const sign = Buffer.concat([
-        toBinary(originalMsgId),
-        toBinary(originalSenderJid),
-        toBinary(editorJid),
-        toBinary('Message Edit'),
-        new Uint8Array([1])
-    ]);
-    const key0 = hmacSign(editEncKey, new Uint8Array(32), 'sha256');
-    const decKey = hmacSign(sign, key0, 'sha256');
-    const aad = Buffer.alloc(0);
-    const decrypted = aesDecryptGCM(encPayload, decKey, encIv, aad);
+    const decrypted = decryptAddonMessage({ encPayload, encIv }, {
+        msgId: originalMsgId,
+        creatorJid: originalSenderJid,
+        encKey: editEncKey,
+        senderJid: editorJid,
+        useCase: 'Message Edit',
+        aad: Buffer.alloc(0)
+    });
     return proto.Message.decode(decrypted);
-    function toBinary(txt) {
-        return Buffer.from(txt);
-    }
 }
 const resolveMessageEditAuthor = async (key, meId, lidMapping) => {
     if (!key) {
@@ -243,6 +242,29 @@ const processMessage = async (message, { shouldProcessHistoryMsg, placeholderRes
         }
     }
     const content = normalizeMessageContent(message.message);
+
+    if (isRealMsg && chat.id && !isJidGroup(chat.id) && !isJidBroadcast(chat.id) && !isJidNewsletter(chat.id)) {
+        const contentType = getContentType(content);
+        const msgContent = contentType ? content?.[contentType] : undefined;
+        const contextInfo = typeof msgContent === 'object' && msgContent !== null && 'contextInfo' in msgContent
+            ? msgContent.contextInfo
+            : undefined;
+        if (contextInfo) {
+            const hasExpiration = Object.prototype.hasOwnProperty.call(contextInfo, 'expiration') &&
+                contextInfo.expiration !== undefined && contextInfo.expiration !== null;
+            const hasSettingTs = Object.prototype.hasOwnProperty.call(contextInfo, 'ephemeralSettingTimestamp') &&
+                contextInfo.ephemeralSettingTimestamp !== undefined && contextInfo.ephemeralSettingTimestamp !== null;
+            if ((hasExpiration && contextInfo.expiration > 0) || hasSettingTs) {
+                chat.ephemeralExpiration = contextInfo.expiration || null;
+                if (hasSettingTs) {
+                    chat.ephemeralSettingTimestamp = toNumber(contextInfo.ephemeralSettingTimestamp);
+                }
+                if (Object.prototype.hasOwnProperty.call(contextInfo, 'disappearingMode') && contextInfo.disappearingMode) {
+                    chat.disappearingMode = contextInfo.disappearingMode;
+                }
+            }
+        }
+    }
 
     if ((isRealMsg || content?.reactionMessage?.key?.fromMe) && accountSettings?.unarchiveChats) {
         chat.archived = false;
@@ -337,6 +359,15 @@ const processMessage = async (message, { shouldProcessHistoryMsg, placeholderRes
                     ephemeralSettingTimestamp: toNumber(message.messageTimestamp),
                     ephemeralExpiration: protocolMsg.ephemeralExpiration || null
                 });
+                break;
+            case proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE:
+                if (chat.id && !isJidGroup(chat.id)) {
+                    Object.assign(chat, {
+                        ephemeralSettingTimestamp: toNumber(protocolMsg.ephemeralSettingTimestamp || message.messageTimestamp),
+                        ephemeralExpiration: protocolMsg.ephemeralExpiration || null,
+                        ...(protocolMsg.disappearingMode ? { disappearingMode: protocolMsg.disappearingMode } : {})
+                    });
+                }
                 break;
             case proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE:
                 const response = protocolMsg.peerDataOperationRequestResponseMessage;

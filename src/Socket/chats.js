@@ -64,6 +64,7 @@ export const readSpamReportResult = (sent, result) => {
 };
 export const makeChatsSocket = (config) => {
     const { logger, markOnlineOnConnect, fireInitQueries, appStateMacVerification, shouldIgnoreJid, shouldSyncHistoryMessage, getMessage } = config;
+    const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : config.options;
     const sock = makeSocket(config);
     const { ev, ws, authState, generateMessageTag, sendNode, query, signalRepository, onUnexpectedError, sendUnifiedSession, registerSocketEndHandler } = sock;
     const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping);
@@ -309,21 +310,11 @@ export const makeChatsSocket = (config) => {
     };
 
     const updateProfileStatus = async (status) => {
-        await query({
-            tag: 'iq',
-            attrs: {
-                to: S_WHATSAPP_NET,
-                type: 'set',
-                xmlns: 'status'
-            },
-            content: [
-                {
-                    tag: 'status',
-                    attrs: {},
-                    content: Buffer.from(status, 'utf-8')
-                }
-            ]
-        });
+        const text = status === '' ? null : status;
+        const result = await updateTextStatus(status, { ephemeralDurationSec: text === null ? 0 : -1 });
+        if (result?.result !== 'SUCCESS') {
+            throw new Boom('Failed to update profile status', { statusCode: 400, data: result });
+        }
     };
     const updateProfileName = async (name) => {
         await chatModify({ pushNameSetting: name }, '');
@@ -598,7 +589,9 @@ export const makeChatsSocket = (config) => {
             }
         });
         const listNode = getBinaryNodeChild(result, 'list');
-        return getBinaryNodeChildren(listNode, 'item').map(n => n.attrs.jid);
+        const blocklist = getBinaryNodeChildren(listNode, 'item').map(n => n.attrs.jid);
+        ev.emit('blocklist.set', { blocklist: blocklist.filter(jid => !!jid) });
+        return blocklist;
     };
     const updateBlockStatus = async (jid, action) => {
         const normalizedJid = jidNormalizedUser(jid);
@@ -808,7 +801,7 @@ export const makeChatsSocket = (config) => {
                     ]
                 });
 
-                const decoded = await extractSyncdPatches(result, config?.options);
+                const decoded = await extractSyncdPatches(result, downloadOptions);
                 for (const key in decoded) {
                     const name = key;
                     const { patches, hasMorePatches, snapshot } = decoded[name];
@@ -822,7 +815,7 @@ export const makeChatsSocket = (config) => {
                         }
 
                         if (patches.length) {
-                            const { state: newState, mutationMap } = await decodePatches(name, patches, states[name], getCachedAppStateSyncKey, config.options, initialVersionMap[name], logger, appStateMacVerification.patch);
+                            const { state: newState, mutationMap } = await decodePatches(name, patches, states[name], getCachedAppStateSyncKey, downloadOptions, initialVersionMap[name], logger, appStateMacVerification.patch);
                             await authState.keys.set({ 'app-state-sync-version': { [name]: newState } });
                             logger.info(`synced ${name} to v${newState.version}`);
                             initialVersionMap[name] = newState.version;
@@ -1063,7 +1056,7 @@ export const makeChatsSocket = (config) => {
         });
         if (config.emitOwnEvents) {
             const { onMutation } = newAppStateChunkHandler(false);
-            const { mutationMap } = await decodePatches(name, [{ ...encodeResult.patch, version: { version: encodeResult.state.version } }], initial, getAppStateSyncKey, config.options, undefined, logger);
+            const { mutationMap } = await decodePatches(name, [{ ...encodeResult.patch, version: { version: encodeResult.state.version } }], initial, getAppStateSyncKey, downloadOptions, undefined, logger);
             for (const key in mutationMap) {
                 onMutation(mutationMap[key]);
             }
@@ -1334,7 +1327,7 @@ export const makeChatsSocket = (config) => {
                 ev.emit('creds.update', { accountSyncCounter });
             }
         };
-        await Promise.all([
+        const results = await Promise.allSettled([
             (async () => {
                 if (shouldProcessHistoryMsg) {
                     await doAppStateSync();
@@ -1348,10 +1341,19 @@ export const makeChatsSocket = (config) => {
                 creds: authState.creds,
                 keyStore: authState.keys,
                 logger,
-                options: config.options,
+                options: downloadOptions,
                 getMessage
             })
         ]);
+        if (syncState === SyncState.Syncing) {
+            syncState = SyncState.Online;
+            logger.info('Sync complete, transitioning to Online state and flushing buffer');
+            ev.flush();
+        }
+        for (const result of results) {
+            if (result.status === 'rejected')
+                throw result.reason;
+        }
 
         if (msg.message?.protocolMessage?.appStateSyncKeyShare && syncState === SyncState.Syncing) {
             logger.info('App state sync key arrived, triggering app state sync');
@@ -1482,7 +1484,7 @@ export const makeChatsSocket = (config) => {
         syncState = SyncState.Connecting;
         privacySettings = undefined;
     });
-    const checkAccountHealth = async (jid) => {
+    const checkAccountHealth = async (jid, options = {}) => {
         const number = String(jid).split('@')[0].split(':')[0];
         const info = {
             jid,
@@ -1492,15 +1494,51 @@ export const makeChatsSocket = (config) => {
             about: null,
             hasProfilePhoto: false,
             self: null,
+            accountStatus: null,
             notes: []
+        };
+        const accountStatusPromise = typeof sock.getAccountStatus === 'function'
+            ? sock.getAccountStatus(options).catch(() => null)
+            : Promise.resolve(null);
+        const applyAccountStatus = (accountStatus) => {
+            if (!accountStatus) {
+                return;
+            }
+            const cap = accountStatus.capping;
+            info.accountStatus = accountStatus;
+            info.self = {
+                capped: accountStatus.capped,
+                warned: accountStatus.warned,
+                unlimited: cap?.unlimited ?? true,
+                remaining: cap?.remaining ?? null,
+                status: accountStatus.status,
+                healthy: accountStatus.healthy,
+                blocked: accountStatus.blocked,
+                restricted: accountStatus.restricted,
+                permanentBan: accountStatus.permanentBan,
+                locked: accountStatus.locked,
+                notAuthorized: accountStatus.notAuthorized,
+                temporaryBan: accountStatus.temporaryBan,
+                temporarySuspension: accountStatus.temporarySuspension,
+                reachoutTimeLock: accountStatus.reachoutTimeLock,
+                failure: accountStatus.failure,
+                capping: cap
+            };
+            info.notes.push(...accountStatus.notes);
         };
         const [onWa] = await sock.onWhatsApp(number).catch(() => []);
         info.exists = !!onWa?.exists;
         if (onWa?.jid) {
             info.jid = onWa.jid;
         }
+        const accountStatus = await accountStatusPromise;
         if (!info.exists) {
-            info.notes.push('Nomor tidak terdaftar di WhatsApp');
+            if (accountStatus?.blocked) {
+                applyAccountStatus(accountStatus);
+            }
+            else {
+                info.notes.push('Nomor tidak terdaftar di WhatsApp');
+            }
             return info;
         }
         const biz = await getBusinessProfile(info.jid).catch(() => null);
@@ -1513,17 +1551,22 @@ export const makeChatsSocket = (config) => {
         info.about = entry?.status?.status ?? entry?.status ?? null;
         const pic = await profilePictureUrl(info.jid, 'image').catch(() => null);
         info.hasProfilePhoto = !!pic;
-        const cap = await sock.fetchNewChatMessageCap().catch(() => null);
-        if (cap) {
-            info.self = { capped: cap.capped, warned: cap.warned, unlimited: cap.unlimited, remaining: cap.remaining };
-            if (cap.capped) {
-                info.notes.push('Akunmu sedang di-cap untuk chat baru, rem dulu');
-            }
-            else if (cap.warned) {
-                info.notes.push('Akunmu sudah diperingatkan soal chat baru');
-            }
-            else {
-                info.notes.push('Akunmu sehat untuk chat baru');
+        if (accountStatus) {
+            applyAccountStatus(accountStatus);
+        }
+        else {
+            const cap = await sock.fetchNewChatMessageCap?.().catch(() => null);
+            if (cap) {
+                info.self = { capped: cap.capped, warned: cap.warned, unlimited: cap.unlimited, remaining: cap.remaining };
+                if (cap.capped) {
+                    info.notes.push('Akunmu sedang di-cap untuk chat baru, rem dulu');
+                }
+                else if (cap.warned) {
+                    info.notes.push('Akunmu sudah diperingatkan soal chat baru');
+                }
+                else {
+                    info.notes.push('Akunmu sehat untuk chat baru');
+                }
             }
         }
         return info;

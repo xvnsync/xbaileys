@@ -4,7 +4,7 @@ import { Boom } from '@hapi/boom';
 import { randomBytes } from 'crypto';
 import { proto } from '../../WAProto/index.js';
 import { BIZ_BOT_SUPPORT_PAYLOAD, DEFAULT_CACHE_TTLS, MAX_OUTBOUND_RESEND_ENTRIES, MEMBER_LABEL_MAX_LENGTH, WA_DEFAULT_EPHEMERAL } from '../Defaults/index.js';
-import { aggregateMessageKeysNotFromMe, assertMediaContent, assertMeId, bindWaitForEvent, decryptMediaRetryData, DEF_MEDIA_HOST, delay, encodeNewsletterMessage, encodeSignedDeviceIdentity, encodeWAMessage, encryptMediaRetryRequest, extractDeviceJids, generateMessageIDV2, generateParticipantHashV2, generateWAMessage, generateWAMessageFromContent, getPollOptionHash, getStatusCodeForMediaRetry, getUrlFromDirectPath, getWAUploadToServer, hasValidAlbumMedia, MessageRetryManager, normalizeMessageContent, parseAndInjectE2ESessions, prepareWAMessageMedia, shouldIncludeBizBinaryNode, unixTimestampSeconds } from '../public-api.js';
+import { aggregateMessageKeysNotFromMe, assertMediaContent, assertMeId, bindWaitForEvent, decryptMediaRetryData, DEF_MEDIA_HOST, delay, encodeNewsletterMessage, encodeSignedDeviceIdentity, encodeWAMessage, encryptMediaRetryRequest, extractDeviceJids, extractMessageContent, generateMessageIDV2, generateParticipantHashV2, generateWAMessage, generateWAMessageFromContent, getPollOptionHash, getStatusCodeForMediaRetry, getUrlFromDirectPath, getWAUploadToServer, hasValidAlbumMedia, MessageRetryManager, normalizeMessageContent, parseAndInjectE2ESessions, prepareWAMessageMedia, shouldIncludeBizBinaryNode, unixTimestampSeconds } from '../public-api.js';
 import { AssociationType } from '../Types/index.js';
 import { makeStatusMentionMessage } from '../messages/modern.js';
 import { commitSenderKeyDelivery, pickSenderKeyRecipients, senderKeyResetSummary } from '../Signal/sender-key-memory.js';
@@ -133,7 +133,7 @@ export const makeMessagesSocket = (config) => {
         });
     };
 
-    const sendReceipt = async (jid, participant, messageIds, type) => {
+    const sendReceipt = async (jid, participant, messageIds, type, receiptClass) => {
         if (!messageIds || messageIds.length === 0) {
             throw new Boom('missing ids in receipt');
         }
@@ -143,12 +143,15 @@ export const makeMessagesSocket = (config) => {
                 id: messageIds[0]
             }
         };
+        if (receiptClass) {
+            node.attrs.class = receiptClass;
+        }
         const isReadReceipt = type === 'read' || type === 'read-self';
         if (isReadReceipt) {
             node.attrs.t = unixTimestampSeconds().toString();
         }
-        if (type === 'sender' && (isPnUser(jid) || isLidUser(jid))) {
-            node.attrs.recipient = jid;
+        if (type === 'sender' && (isPnUser(jid) || isLidUser(jid) || isHostedPnUser(jid) || isHostedLidUser(jid))) {
+            node.attrs.recipient = jidNormalizedUser(jid);
             node.attrs.to = participant;
         }
         else {
@@ -473,8 +476,20 @@ export const makeMessagesSocket = (config) => {
         }
         return { nodes, shouldIncludeDeviceIdentity };
     };
-    const relayMessage = async (jid, message, { messageId: msgId, participant, ptcp, additionalAttributes, additionalNodes, useUserDevicesCache, useCachedGroupMetadata, addBizAttributes, statusJidList, mediaType: forcedMediaType, messageType: forcedMessageType }) => {
-        // Satu flag tunggal untuk mode "kirim tanpa sinkron ke device sendiri"
+    const createOwnParticipantNodes = async (recipientJids, message, extraAttrs, isDestination) => {
+        try {
+            return await createParticipantNodes(recipientJids, message, extraAttrs);
+        }
+        catch (err) {
+            if (isDestination) {
+                throw err;
+            }
+            logger.warn({ err, count: recipientJids.length }, 'could not encrypt for our other devices, sending without them');
+            return { nodes: [], shouldIncludeDeviceIdentity: false };
+        }
+    };
+    const relayMessage = async (jid, message, { messageId: msgId, participant, ptcp, additionalAttributes, additionalNodes, useUserDevicesCache, useCachedGroupMetadata, addBizAttributes, statusJidList, mediaType: forcedMediaType, messageType: forcedMessageType, nativeFlowName, nativeFlowMetadata }) => {
+        // Single flag for "send without syncing to our own other devices" mode
         const isNoSelfSync = Boolean(ptcp);
         const meId = assertMeId(authState.creds);
         const meLid = authState.creds.me?.lid;
@@ -487,6 +502,10 @@ export const makeMessagesSocket = (config) => {
         const isLid = server === 'lid';
         const isNewsletter = server === 'newsletter';
         const isGroupOrStatus = isGroup || isStatus;
+        if (isStatus && !statusJidList?.length) {
+            const reactionKey = normalizeMessageContent(message)?.reactionMessage?.key;
+            statusJidList = [reactionKey?.participant, reactionKey?.participantAlt].filter(Boolean);
+        }
         const finalJid = jid;
         msgId = msgId || generateMessageIDV2(meId);
         if (!isRetryResend) {
@@ -521,6 +540,10 @@ export const makeMessagesSocket = (config) => {
         await authState.keys.transaction(async () => {
 
             const innerMessage = normalizeMessageContent(message);
+            const statusReactionKey = isStatus
+                ? (innerMessage?.reactionMessage?.key ?? innerMessage?.encReactionMessage?.targetMessageKey ?? undefined)
+                : undefined;
+            const isStatusReaction = isStatus && Boolean(innerMessage?.reactionMessage || innerMessage?.encReactionMessage);
             const mediaType = forcedMediaType ?? getMediaType(innerMessage);
             if (mediaType) {
                 extraAttrs['mediatype'] = mediaType;
@@ -528,6 +551,39 @@ export const makeMessagesSocket = (config) => {
             const stanzaType = forcedMessageType ?? getMessageType(innerMessage);
             if (isNewsletter) {
                 const patched = patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message;
+                const newsletterMessage = normalizeMessageContent(patched) ?? patched;
+                if (newsletterMessage?.reactionMessage) {
+                    const reactionKey = newsletterMessage.reactionMessage.key;
+                    if (typeof reactionKey?.remoteJid === 'string' &&
+                        jidNormalizedUser(reactionKey.remoteJid) !== jidNormalizedUser(jid)) {
+                        throw new Boom('Channel reaction key must match the destination channel', { statusCode: 400 });
+                    }
+                    const serverId = reactionKey?.server_id;
+                    if (!serverId) {
+                        throw new Boom('Channel reactions require the original server ID (server_id). Wait for the ACK or use the key from messages.update.', { statusCode: 400 });
+                    }
+                    const reactionText = newsletterMessage.reactionMessage.text;
+                    const reactionStanza = {
+                        tag: 'message',
+                        attrs: {
+                            to: jid,
+                            id: msgId,
+                            type: 'reaction',
+                            server_id: serverId,
+                            ...(reactionText ? {} : { edit: '7' }),
+                            ...(additionalAttributes || {})
+                        },
+                        content: [
+                            {
+                                tag: 'reaction',
+                                attrs: reactionText ? { code: reactionText } : {}
+                            }
+                        ]
+                    };
+                    logger.debug({ msgId, serverId }, `sending newsletter reaction to ${jid}`);
+                    await sendNode(reactionStanza);
+                    return;
+                }
                 const bytes = encodeNewsletterMessage(patched);
 
                 if (additionalNodes && additionalNodes.length > 0) {
@@ -603,7 +659,7 @@ export const makeMessagesSocket = (config) => {
             if (innerMessage?.interactiveResponseMessage?.nativeFlowResponseMessage) {
                 extraAttrs['native_flow_name'] = innerMessage.interactiveResponseMessage.nativeFlowResponseMessage.name;
             }
-            if (isGroupOrStatus && !isRetryResend) {
+            if (isGroupOrStatus && !isRetryResend && !isStatusReaction) {
                 const [groupData, senderKeyMap] = await Promise.all([
                     (async () => {
                         let groupData = useCachedGroupMetadata && cachedGroupMetadata ? await cachedGroupMetadata(jid) : undefined;
@@ -708,6 +764,78 @@ export const makeMessagesSocket = (config) => {
                 });
                 await authState.keys.set({ 'sender-key-memory': { [jid]: senderKeyMap } });
             }
+            else if (isStatusReaction) {
+                const meForStatus = jidNormalizedUser(meLid || meId);
+                const { user: ownPnUser } = jidDecode(meId);
+                const { user: ownLidUser } = meLid ? jidDecode(meLid) : { user: null };
+                const isOwnJid = (targetJid) => {
+                    const { user: targetUser } = jidDecode(targetJid) || {};
+                    return targetUser === ownPnUser || (ownLidUser && targetUser === ownLidUser);
+                };
+                const rawTargets = [];
+                if (statusReactionKey?.participant) {
+                    rawTargets.push(statusReactionKey.participant);
+                }
+                else if (statusReactionKey?.fromMe) {
+                    rawTargets.push(meForStatus);
+                }
+                else if (statusJidList?.length) {
+                    rawTargets.push(...statusJidList);
+                }
+                if (!rawTargets.length) {
+                    throw new Boom('Status reaction requires the status participant in key.participant or statusJidList', {
+                        statusCode: 400
+                    });
+                }
+                const resolvedTargets = await Promise.all(rawTargets.map(async target => {
+                    const normalized = jidNormalizedUser(target);
+                    if (isOwnJid(normalized)) {
+                        return meForStatus;
+                    }
+                    if (isPnUser(normalized)) {
+                        const lid = await getLIDForPN(normalized).catch(() => null);
+                        if (lid) {
+                            return jidNormalizedUser(lid);
+                        }
+                    }
+                    return normalized;
+                }));
+                const targetUsers = [...new Set([...resolvedTargets, meForStatus])];
+                const statusDevices = await getUSyncDevices(targetUsers, !!useUserDevicesCache, false);
+                const meRecipients = [];
+                const otherRecipients = [];
+                const seenDevices = new Set();
+                for (const device of statusDevices) {
+                    const deviceJid = device.jid;
+                    if (seenDevices.has(deviceJid) ||
+                        deviceJid === meId ||
+                        (meLid && deviceJid === meLid) ||
+                        isJidBot(deviceJid) ||
+                        isHostedLidUser(deviceJid) ||
+                        isHostedPnUser(deviceJid) ||
+                        device.device === 99) {
+                        continue;
+                    }
+                    seenDevices.add(deviceJid);
+                    if (isOwnJid(deviceJid)) {
+                        meRecipients.push(deviceJid);
+                    }
+                    else {
+                        otherRecipients.push(deviceJid);
+                    }
+                }
+                await assertSessions([...meRecipients, ...otherRecipients]);
+                const [meResult, otherResult] = await Promise.all([
+                    createOwnParticipantNodes(meRecipients, meMsg, extraAttrs, !otherRecipients.length),
+                    createParticipantNodes(otherRecipients, message, extraAttrs)
+                ]);
+                participants.push(...meResult.nodes, ...otherResult.nodes);
+                shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity ||
+                    meResult.shouldIncludeDeviceIdentity ||
+                    otherResult.shouldIncludeDeviceIdentity;
+                reportingMessage = undefined;
+                binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } });
+            }
             else {
 
                 let ownId = meId;
@@ -785,8 +913,7 @@ export const makeMessagesSocket = (config) => {
                 }
                 await assertSessions(allRecipients);
                 const [{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 }, { nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }] = await Promise.all([
-
-                    createParticipantNodes(meRecipients, meMsg || message, extraAttrs),
+                    createOwnParticipantNodes(meRecipients, meMsg || message, extraAttrs, !otherRecipients.length),
                     createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
                 ]);
                 participants.push(...meNodes);
@@ -800,7 +927,7 @@ export const makeMessagesSocket = (config) => {
                 const isParticipantLid = isLidUser(participant.jid);
                 const isMe = areJidsSameUser(participant.jid, isParticipantLid ? meLid : meId);
                 let messageToSend = message;
-                if (isGroupOrStatus) {
+                if (isGroupOrStatus && !isStatusReaction) {
                     let groupSenderIdentity;
                     if (meLid && (await signalRepository.hasSenderKey({ group: destinationJid, meId: meLid }))) {
                         groupSenderIdentity = meLid;
@@ -876,7 +1003,7 @@ export const makeMessagesSocket = (config) => {
             };
 
             if (participant) {
-                if (isJidGroup(destinationJid)) {
+                if (isJidGroup(destinationJid) || isStatusReaction) {
                     stanza.attrs.to = destinationJid;
                     stanza.attrs.participant = participant.jid;
                 }
@@ -963,8 +1090,17 @@ export const makeMessagesSocket = (config) => {
             }
 
             if ((!alreadyHasBizNode && shouldIncludeBizBinaryNode(innerMessage)) || addBizAttributes) {
-                const bizNode = getBizBinaryNode(innerMessage);
+                const bizNode = getBizBinaryNode(innerMessage, { nativeFlowName, nativeFlowMetadata, logger });
                 stanza.content.push(bizNode);
+            }
+            if (isStatusReaction) {
+                const meta = stanza.content.find(node => node.tag === 'meta');
+                if (meta) {
+                    meta.attrs.content_type = 'add_on';
+                }
+                else {
+                    stanza.content.push({ tag: 'meta', attrs: { content_type: 'add_on' } });
+                }
             }
             logger.debug({ msgId }, `sending message to ${participants.length} devices`);
             await sendNode(stanza);
@@ -1041,7 +1177,10 @@ export const makeMessagesSocket = (config) => {
         return 'text';
     };
     const getMediaType = (message) => {
-        if (message.imageMessage) {
+        if (message.albumMessage) {
+            return 'collection';
+        }
+        else if (message.imageMessage) {
             return 'image';
         }
         else if (message.videoMessage) {
@@ -1052,9 +1191,6 @@ export const makeMessagesSocket = (config) => {
         }
         else if (message.audioMessage) {
             return message.audioMessage.ptt ? 'ptt' : 'audio';
-        }
-        else if (message.albumMessage) {
-            return 'collection';
         }
         else if (message.contactMessage) {
             return 'vcard';
@@ -1164,7 +1300,9 @@ export const makeMessagesSocket = (config) => {
             useCachedGroupMetadata: options.useCachedGroupMetadata,
             statusJidList: options.statusJidList,
             additionalAttributes: options.additionalAttributes,
-            additionalNodes: options.additionalNodes
+            additionalNodes: options.additionalNodes,
+            nativeFlowName: options.nativeFlowName,
+            nativeFlowMetadata: options.nativeFlowMetadata
         };
         const emit = message => {
             if (config.emitOwnEvents) {
@@ -1239,7 +1377,9 @@ export const makeMessagesSocket = (config) => {
             useCachedGroupMetadata: options.useCachedGroupMetadata,
             statusJidList: options.statusJidList,
             additionalAttributes: options.additionalAttributes,
-            additionalNodes: options.additionalNodes
+            additionalNodes: options.additionalNodes,
+            nativeFlowName: options.nativeFlowName,
+            nativeFlowMetadata: options.nativeFlowMetadata
         });
         if (config.emitOwnEvents) {
             process.nextTick(() => { messageMutex.mutex(() => upsertMessage(fullMsg, 'append')); });
@@ -1278,7 +1418,9 @@ export const makeMessagesSocket = (config) => {
                 useCachedGroupMetadata: options.useCachedGroupMetadata,
                 statusJidList: options.statusJidList,
                 additionalAttributes: options.additionalAttributes,
-                additionalNodes: options.additionalNodes
+                additionalNodes: options.additionalNodes,
+                nativeFlowName: options.nativeFlowName,
+            nativeFlowMetadata: options.nativeFlowMetadata
             });
             if (config.emitOwnEvents) {
                 process.nextTick(() => { messageMutex.mutex(() => upsertMessage(currentMsg, 'append')); });
@@ -1325,8 +1467,9 @@ export const makeMessagesSocket = (config) => {
         updateMemberLabel,
         removeMemberLabel,
         updateMediaMessage: async (message) => {
-            const content = assertMediaContent(message.message);
-            const mediaKey = content.mediaKey;
+            const stickerPack = extractMessageContent(message.message)?.stickerPackMessage;
+            const content = stickerPack ? undefined : assertMediaContent(message.message);
+            const mediaKey = (stickerPack ?? content).mediaKey;
             const meId = authState.creds.me.id;
             const node = encryptMediaRetryRequest(message.key, mediaKey, meId);
             let error = undefined;
@@ -1348,8 +1491,16 @@ export const makeMessagesSocket = (config) => {
                                         statusCode: getStatusCodeForMediaRetry(media.result) || 404
                                     });
                                 }
-                                content.directPath = media.directPath;
-                                content.url = getUrlFromDirectPath(content.directPath, mediaHost);
+                                if (!media.directPath) {
+                                    throw new Boom('Media re-upload returned no directPath', { data: media, statusCode: 502 });
+                                }
+                                if (stickerPack) {
+                                    stickerPack.directPath = media.directPath;
+                                }
+                                else {
+                                    content.directPath = media.directPath;
+                                    content.url = getUrlFromDirectPath(media.directPath, mediaHost);
+                                }
                                 logger.debug({ directPath: media.directPath, key: result.key }, 'media update successful');
                             }
                             catch (err) {
@@ -1411,6 +1562,8 @@ export const makeMessagesSocket = (config) => {
                 await relayMessage('status@broadcast', fullMsg.message, {
                     messageId: fullMsg.key.id,
                     statusJidList: Array.from(allUsers),
+                    nativeFlowName: options.nativeFlowName,
+            nativeFlowMetadata: options.nativeFlowMetadata,
                     additionalNodes: [
                         {
                             tag: 'meta',
@@ -1445,6 +1598,8 @@ export const makeMessagesSocket = (config) => {
                         userJid
                     });
                     await relayMessage(id, mentionMsg.message, {
+                        nativeFlowName: options.nativeFlowName,
+            nativeFlowMetadata: options.nativeFlowMetadata,
                         additionalNodes: [
                             {
                                 tag: 'meta',
@@ -1605,7 +1760,9 @@ export const makeMessagesSocket = (config) => {
                     statusJidList: options.statusJidList,
                     additionalAttributes,
                     additionalNodes,
-                    ptcp: options.ptcp
+                    ptcp: options.ptcp,
+                    nativeFlowName: options.nativeFlowName,
+                    nativeFlowMetadata: options.nativeFlowMetadata
                 });
                 if (config.emitOwnEvents) {
                     process.nextTick(async () => {
@@ -1628,6 +1785,8 @@ export const makeMessagesSocket = (config) => {
                             useCachedGroupMetadata: options.useCachedGroupMetadata,
                             statusJidList: options.statusJidList,
                             additionalAttributes,
+                            nativeFlowName: options.nativeFlowName,
+            nativeFlowMetadata: options.nativeFlowMetadata,
                             additionalNodes: [{
                                 tag: 'meta',
                                 attrs: { message_association_type: 'media_poll' },
@@ -1663,7 +1822,9 @@ export const makeMessagesSocket = (config) => {
                             addBizAttributes: isNeedBizAttrs,
                             statusJidList: options.statusJidList,
                             additionalAttributes,
-                            additionalNodes
+                            additionalNodes,
+                            nativeFlowName: options.nativeFlowName,
+            nativeFlowMetadata: options.nativeFlowMetadata
                         });
                         if (config.emitOwnEvents) {
                             process.nextTick(async () => {

@@ -1,9 +1,10 @@
 /* Elaina Baileys maintained distribution. Upstream notices and license are preserved in LICENSE and NOTICE.md. */
 import { Boom } from '@hapi/boom';
 import { proto } from '../../WAProto/index.js';
-import { getNativeFlowNameByButtonName } from './native-flow.js';
+import { WEB_SUPPORTED_INTERACTIVE_FLOWS, getNativeFlowNameByButtonName } from './native-flow.js';
 
 const MIXED_NATIVE_FLOW = 'mixed';
+const CTA_COPY_NATIVE_FLOW = 'cta_copy';
 const MAX_QUICK_REPLY_BUTTONS = 10;
 const MAX_CTA_BUTTONS = 3;
 
@@ -192,25 +193,35 @@ const buildHeaderMedia = async (header, prepareMedia) => {
     return undefined;
 };
 
-export const buildButtonsMessage = async (options, prepareMedia) => {
-    const message = {
-        contentText: options.body,
-        footerText: options.footer,
-        buttons: buildReplyButtons(options.buttons),
-        headerType: proto.Message.ButtonsMessage.HeaderType.EMPTY
-    };
-    const header = options.header && (await buildHeaderMedia(options.header, prepareMedia));
-    if (header) {
-        Object.assign(message, header.media);
-        message.headerType = proto.Message.ButtonsMessage.HeaderType[header.type];
+const replyButtonToNativeFlow = button => {
+    if ('text' in button && 'id' in button) {
+        return { type: 'quick_reply', id: button.id, text: button.text };
     }
-    else if (options.header?.title) {
-        message.text = options.header.title;
-        message.headerType = proto.Message.ButtonsMessage.HeaderType.TEXT;
+    if (button.nativeFlowInfo?.name) {
+        return { name: button.nativeFlowInfo.name, buttonParamsJson: button.nativeFlowInfo.paramsJson ?? '{}' };
     }
-    return message;
+    return { type: 'quick_reply', id: button.buttonId ?? '', text: button.buttonText?.displayText ?? '' };
 };
 
+export const replyButtonsToInteractive = options => {
+    if (!options.buttons.length) {
+        throw new Boom('buttons must not be empty', { statusCode: 400 });
+    }
+    return {
+        header: options.header,
+        body: options.body,
+        footer: options.footer,
+        nativeFlow: { buttons: options.buttons.map(replyButtonToNativeFlow) }
+    };
+};
+
+const BUTTONS_MESSAGE_RETIRED = 'buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead';
+export const buildButtonsMessage = async () => {
+    throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 });
+};
+export const buildReplyButtons = () => {
+    throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 });
+};
 export const buildTemplateMessage = async (options, prepareMedia) => {
     const template = {
         hydratedContentText: options.body,
@@ -236,19 +247,6 @@ export const buildListMessage = options => ({
     listType: proto.Message.ListMessage.ListType.SINGLE_SELECT,
     sections: buildListSections(options.sections)
 });
-
-export const buildReplyButtons = buttons => {
-    if (!buttons.length) {
-        throw new Boom('buttons must not be empty', { statusCode: 400 });
-    }
-    return buttons.map(button => 'text' in button && 'id' in button
-        ? {
-            buttonId: button.id,
-            buttonText: { displayText: button.text },
-            type: proto.Message.ButtonsMessage.Button.Type.RESPONSE
-        }
-        : { type: proto.Message.ButtonsMessage.Button.Type.RESPONSE, ...button });
-};
 
 export const buildTemplateButtons = buttons => {
     if (!buttons.length) {
@@ -290,74 +288,176 @@ export const buildNativeFlowResponse = options => ({
     }
 });
 
-const KNOWN_FLOW_NAMES = new Set([
-    'review_and_pay',
-    'payment_info',
-    'review_order',
-    'order_status',
-    'payment_status',
-    'payment_method',
-    'open_webview',
-    'message_with_link_status',
-    'cta_url',
-    'cta_call',
-    'quick_reply',
-    'catalog_message',
-    'cta_catalog',
-    'cta_copy',
-    'galaxy_message',
-    'payment_reminder',
-    'booking_confirmation',
-    'booking_status',
-    'call_permission_request',
-    'payment_request',
-    'api_signup',
-    'inapp_signup',
-    'cta_app',
-    'form_message'
-]);
-
-const nativeFlowByButtonName = name => {
-    if (!name || !KNOWN_FLOW_NAMES.has(name)) {
+const getNativeFlowNameForButtons = buttons => {
+    if (!buttons?.length) {
         return MIXED_NATIVE_FLOW;
     }
-    return getNativeFlowNameByButtonName(name) ?? MIXED_NATIVE_FLOW;
+    const first = buttons[0];
+    const firstIsQuickReply = first?.name === 'quick_reply';
+    const limit = firstIsQuickReply ? MAX_QUICK_REPLY_BUTTONS : MAX_CTA_BUTTONS;
+    const breaksGrouping = buttons.length > limit || buttons.slice(1).some(button => {
+        const mapped = getNativeFlowNameByButtonName(button?.name);
+        const nameAllowed = mapped == null || WEB_SUPPORTED_INTERACTIVE_FLOWS.includes(mapped);
+        return !nameAllowed || (button?.name === 'quick_reply') !== firstIsQuickReply;
+    });
+    if (breaksGrouping || firstIsQuickReply) {
+        return MIXED_NATIVE_FLOW;
+    }
+    return getNativeFlowNameByButtonName(first?.name) ?? MIXED_NATIVE_FLOW;
 };
 
 export const getNativeFlowName = content => {
-    const interactive = content?.interactiveMessage;
-    const buttons = interactive?.nativeFlowMessage?.buttons;
-    if (buttons?.length) {
-        return nativeFlowByButtonName(buttons[0].name);
+    const interactive = unwrapMessageContent(content)?.interactiveMessage;
+    if (!interactive || interactive.shopStorefrontMessage) {
+        return undefined;
     }
-    const legacyButtons = content?.buttonsMessage?.buttons;
-    if (legacyButtons?.length === 1 && legacyButtons[0].nativeFlowInfo?.name) {
-        return nativeFlowByButtonName(legacyButtons[0].nativeFlowInfo.name);
-    }
-    if (interactive && !interactive.shopStorefrontMessage) {
-        return MIXED_NATIVE_FLOW;
-    }
-    return undefined;
+    const buttons = interactive.nativeFlowMessage?.buttons;
+    return buttons?.length ? getNativeFlowNameForButtons(buttons) : MIXED_NATIVE_FLOW;
 };
 
-const unwrap = content => {
+const WRAPPER_KEYS = [
+    'ephemeralMessage',
+    'viewOnceMessage',
+    'viewOnceMessageV2',
+    'viewOnceMessageV2Extension',
+    'documentWithCaptionMessage',
+    'deviceSentMessage',
+    'botForwardedMessage',
+    'albumMessage',
+    'associatedChildMessage',
+    'futureProofMessage',
+    'editedMessage',
+    'acp2SettingMessage',
+    'audioStickerMessage',
+    'audioStickerPackMessage',
+    'botGroupParticipantMessage',
+    'botInvokeMessage',
+    'botPlatformRegistrationSuccessMessage',
+    'botTaskMessage',
+    'eventCoverImage',
+    'groupMentionedMessage',
+    'groupStatusMentionMessage',
+    'groupStatusMessage',
+    'groupStatusMessageV2',
+    'limitSharingMessage',
+    'lottieStickerMessage',
+    'newsletterAdminProfileMessage',
+    'newsletterAdminProfileMessageV2',
+    'newsletterAdminProfileStatusMessage',
+    'newsletterScheduledMessage',
+    'pollCreationMessageV4',
+    'pollCreationOptionImageMessage',
+    'questionMessage',
+    'questionReplyMessage',
+    'spoilerMessage',
+    'statusAddYours',
+    'statusMentionMessage'
+];
+
+export const unwrapMessageContent = content => {
     for (let i = 0; i < 5 && content; i++) {
-        const inner = content.ephemeralMessage ||
-            content.viewOnceMessage ||
-            content.viewOnceMessageV2 ||
-            content.viewOnceMessageV2Extension ||
-            content.documentWithCaptionMessage ||
-            content.deviceSentMessage;
-        if (!inner?.message) {
+        let inner;
+        for (const key of WRAPPER_KEYS) {
+            const wrapper = content[key];
+            if (wrapper?.message) {
+                inner = wrapper.message;
+                break;
+            }
+        }
+        if (!inner) {
             break;
         }
-        content = inner.message;
+        content = inner;
     }
     return content;
 };
 
-export const getBizNodeForMessage = message => {
-    const content = unwrap(message);
+const NATIVE_FLOW_METADATA_KEYS = ['well_version', 'flow_message_version'];
+
+const readNativeFlowParams = flowMessage => {
+    const raw = flowMessage?.messageParamsJson;
+    if (!raw) {
+        return {};
+    }
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    }
+    catch {
+        return {};
+    }
+};
+
+const normalizeNativeFlowMetadataValue = (key, value, logger) => {
+    if (value === undefined || value === null) {
+        return undefined;
+    }
+    const text = `${value}`;
+    if (!text) {
+        return undefined;
+    }
+    if (!/^\d+$/.test(text)) {
+        logger?.warn({ key, value }, 'dropping non numeric native flow metadata');
+        return undefined;
+    }
+    return text;
+};
+
+const getNativeFlowMetadata = (flowMessage, options) => {
+    const logger = options?.logger;
+    const overrides = options?.nativeFlowMetadata ?? {};
+    const params = readNativeFlowParams(flowMessage);
+    const metadata = {};
+    for (const key of NATIVE_FLOW_METADATA_KEYS) {
+        let value;
+        if (overrides[key] !== undefined && overrides[key] !== null) {
+            value = normalizeNativeFlowMetadataValue(key, overrides[key], logger);
+        }
+        if (value === undefined) {
+            value = normalizeNativeFlowMetadataValue(key, params[key], logger);
+        }
+        if (value === undefined) {
+            continue;
+        }
+        metadata[key] = value;
+    }
+    return metadata;
+};
+
+export const getNativeFlowEnvelope = (content, options) => {
+    const flowMessage = unwrapMessageContent(content)?.interactiveMessage?.nativeFlowMessage;
+    const override = options?.nativeFlowName;
+    const isCtaCopy = flowMessage?.buttons?.[0]?.name === CTA_COPY_NATIVE_FLOW;
+    const name = override ?? (isCtaCopy ? CTA_COPY_NATIVE_FLOW : getNativeFlowName(content));
+    const metadata = getNativeFlowMetadata(flowMessage, options);
+    if (name === MIXED_NATIVE_FLOW) {
+        return { name, version: '9', ctaCopy: isCtaCopy, metadata };
+    }
+    return {
+        name,
+        version: metadata.flow_message_version ?? (isCtaCopy ? String(flowMessage.messageVersion ?? 1) : '2'),
+        ctaCopy: isCtaCopy,
+        metadata
+    };
+};
+
+export const getNativeFlowNode = envelope => {
+    const attrs = envelope.ctaCopy
+        ? { name: envelope.name, v: envelope.version }
+        : { v: envelope.version, name: envelope.name };
+    const metadata = envelope.metadata ?? {};
+    if (!Object.keys(metadata).length) {
+        return { tag: 'native_flow', attrs };
+    }
+    return {
+        tag: 'native_flow',
+        attrs: { ...attrs, ...metadata },
+        content: [{ tag: 'extensions_metadata', attrs: {} }]
+    };
+};
+
+export const getBizNodeForMessage = (message, options) => {
+    const content = unwrapMessageContent(message);
     if (!content) {
         return undefined;
     }
@@ -367,24 +467,21 @@ export const getBizNodeForMessage = message => {
             : 'single_select';
         return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type, v: '2' } }] };
     }
-    const nativeFlowName = getNativeFlowName(content);
-    if (nativeFlowName) {
-        return {
-            tag: 'biz',
-            attrs: {},
-            content: [
-                {
-                    tag: 'interactive',
-                    attrs: { type: 'native_flow', v: '1' },
-                    content: [{ tag: 'native_flow', attrs: { name: nativeFlowName } }]
-                }
-            ]
-        };
+    if (!getNativeFlowName(content)) {
+        return undefined;
     }
-    if (content.buttonsMessage) {
-        return { tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] };
-    }
-    return undefined;
+    const envelope = getNativeFlowEnvelope(content, options);
+    return {
+        tag: 'biz',
+        attrs: envelope.ctaCopy ? {} : { native_flow_name: envelope.name },
+        content: [
+            {
+                tag: 'interactive',
+                attrs: { type: 'native_flow', v: '1' },
+                content: [getNativeFlowNode(envelope)]
+            }
+        ]
+    };
 };
 
 const isWebMessageInfo = value => 'key' in value || 'message' in value;
@@ -393,7 +490,7 @@ export const getInteractiveResponse = message => {
     if (!message) {
         return undefined;
     }
-    const content = unwrap(isWebMessageInfo(message) ? message.message : message);
+    const content = unwrapMessageContent(isWebMessageInfo(message) ? message.message : message);
     if (!content) {
         return undefined;
     }

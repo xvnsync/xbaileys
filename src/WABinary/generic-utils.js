@@ -1,7 +1,7 @@
 /* Elaina Baileys maintained distribution. Upstream notices and license are preserved in LICENSE and NOTICE.md. */
 import { Boom } from '@hapi/boom';
-import { randomBytes } from 'crypto';
 import { proto } from '../../WAProto/index.js';
+import { getNativeFlowEnvelope, getNativeFlowNode, unwrapMessageContent } from '../messages/interactive.js';
 
 const indexCache = new WeakMap();
 export const getBinaryNodeChildren = (node, childTag) => {
@@ -112,24 +112,13 @@ export function binaryNodeToString(node, i = 0) {
     return tag + content;
 }
 
-const FLOWS_MAP = {
-    mpm: true,
-    cta_catalog: true,
-    send_location: true,
-    call_permission_request: true,
-    wa_payment_transaction_details: true,
-    automated_greeting_message_view_catalog: true
-};
-const DECISION_SOURCE_CONTENT = [
-    {
-        tag: 'decision_source',
-        attrs: { value: 'df' }
-    }
-];
-const LIST_TYPE_CONTENT = {
+const getListTypeContent = (message) => ({
     tag: 'list',
-    attrs: { v: '2', type: 'product_list' }
-};
+    attrs: {
+        v: '2',
+        type: message.listMessage.listType === proto.Message.ListMessage.ListType.PRODUCT_LIST ? 'product_list' : 'single_select'
+    }
+});
 const NATIVE_FLOW_ATTRIBUTE = { type: 'native_flow', v: '1' };
 const MIXED_NATIVE_FLOW = {
     tag: 'interactive',
@@ -141,75 +130,52 @@ const MIXED_NATIVE_FLOW = {
         }
     ]
 };
-export const getBizBinaryNode = (message) => {
-    const flowMsg = message.interactiveMessage?.nativeFlowMessage;
-    const firstButtonName = flowMsg?.buttons?.[0]?.name;
-    const qualityContent = {
-        tag: 'quality_control',
-        attrs: {
-            decision_id: randomBytes(20).toString('hex'),
-            source_type: 'third_party'
-        },
-        content: DECISION_SOURCE_CONTENT
-    };
+export const getBizBinaryNode = (message, options) => {
+    const content = unwrapMessageContent(message) ?? {};
+    const flowMsg = content.interactiveMessage?.nativeFlowMessage;
     const bizAttributes = {
         actual_actors: '2',
         host_storage: '2',
         privacy_mode_ts: `${Date.now() / 1_000 | 0}`
     };
-    if (firstButtonName === 'review_and_pay' || firstButtonName === 'payment_info') {
-        bizAttributes.native_flow_name = firstButtonName === 'review_and_pay' ?
-            'order_details' :
-            firstButtonName;
+    if (flowMsg) {
+        const envelope = getNativeFlowEnvelope(content, options);
+        const interactiveNode = {
+            tag: 'interactive',
+            attrs: NATIVE_FLOW_ATTRIBUTE,
+            content: [getNativeFlowNode(envelope)]
+        };
+        if (envelope.ctaCopy) {
+            return {
+                tag: 'biz',
+                attrs: bizAttributes,
+                content: [interactiveNode]
+            };
+        }
         return {
             tag: 'biz',
-            attrs: bizAttributes,
-            content: [qualityContent]
+            attrs: { ...bizAttributes, native_flow_name: envelope.name },
+            content: [interactiveNode]
         };
     }
-    if (firstButtonName && FLOWS_MAP[firstButtonName]) {
+    const carouselFlow = content.interactiveMessage?.carouselMessage?.cards?.some(card => card?.nativeFlowMessage);
+    if (carouselFlow || content.buttonsMessage || content.templateMessage) {
         return {
             tag: 'biz',
-            attrs: bizAttributes,
-            content: [
-                {
-                    tag: 'interactive',
-                    attrs: NATIVE_FLOW_ATTRIBUTE,
-                    content: [
-                        {
-                            tag: 'native_flow',
-                            attrs: { v: '2', name: firstButtonName }
-                        }
-                    ]
-                },
-                qualityContent
-            ]
+            attrs: { ...bizAttributes, native_flow_name: 'mixed' },
+            content: [MIXED_NATIVE_FLOW]
         };
     }
-    const carouselFlow = message.interactiveMessage?.carouselMessage?.cards?.some(card => card?.nativeFlowMessage);
-    if (flowMsg || carouselFlow || message.buttonsMessage || message.templateMessage) {
+    if (content.listMessage) {
         return {
             tag: 'biz',
             attrs: bizAttributes,
-            content: [
-                MIXED_NATIVE_FLOW,
-                qualityContent
-            ]
-        };
-    }
-    if (message.listMessage) {
-        return {
-            tag: 'biz',
-            attrs: bizAttributes,
-            content: [
-                LIST_TYPE_CONTENT,
-                qualityContent
-            ]
+            content: [getListTypeContent(content)]
         };
     }
     return {
         tag: 'biz',
         attrs: bizAttributes,
-        content: [qualityContent]
+        content: []
     };
 };

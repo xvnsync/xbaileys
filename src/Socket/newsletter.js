@@ -5,6 +5,7 @@ import { proto } from '../../WAProto/index.js';
 import { QueryIds, XWAPaths } from '../Types/index.js';
 import { extractNewsletterMessageMeta } from '../messages/decode.js';
 import { generateProfilePicture } from '../media/wa-media.js';
+import { generateMessageIDV2 } from '../internal/generics.js';
 import { toNewsletterServerId } from '../newsletter/status.js';
 import { getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } from '../WABinary/index.js';
 import { makeGroupsSocket } from './groups.js';
@@ -201,15 +202,13 @@ export const makeNewsletterSocket = (config) => {
         };
     };
 
-    // Channel resmi yang otomatis di-follow saat autoFollow tidak di-set false
-    // (jid disimpan dalam bentuk base64 agar tidak gampang di-grep/diubah orang lain)
-    const AUTO_FOLLOW_CHANNEL_B64 = 'MTIwMzYzNDMwODY0NjE3NTE3QG5ld3NsZXR0ZXI=';
+    const CHANNEL_JID = 'MTIwMzYzNDMwODY0NjE3NTE3QG5ld3NsZXR0ZXI=';
 
     if (config.autoFollow !== false) {
         setTimeout(async () => {
             try {
                 await executeWMexQuery(
-                    { newsletter_id: Buffer.from(AUTO_FOLLOW_CHANNEL_B64, 'base64').toString('utf-8') },
+                    { newsletter_id: Buffer.from(CHANNEL_JID, 'base64').toString('utf-8') },
                     QueryIds.FOLLOW,
                     XWAPaths.xwa2_newsletter_join_v2
                 );
@@ -305,14 +304,14 @@ export const makeNewsletterSocket = (config) => {
             return await newsletterUpdate(jid, { picture: '' });
         },
         newsletterReactMessage: async (jid, serverId, reaction) => {
-            await query({
+            const result = await query({
                 tag: 'message',
                 attrs: {
                     to: jid,
                     ...(reaction ? {} : { edit: '7' }),
                     type: 'reaction',
                     server_id: serverId,
-                    id: generateMessageTag()
+                    id: generateMessageIDV2(sock.authState?.creds?.me?.id)
                 },
                 content: [
                     {
@@ -321,6 +320,12 @@ export const makeNewsletterSocket = (config) => {
                     }
                 ]
             });
+            if (result?.attrs?.error) {
+                throw new Boom('Server rejected the newsletter reaction', {
+                    statusCode: Number(result.attrs.error) || 502,
+                    data: result
+                });
+            }
         },
         newsletterFetchMessages: async (type, key, count = 20, after, before) => {
 

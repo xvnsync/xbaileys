@@ -173,12 +173,18 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
 
 ## Credits
 
-This project is a refork / remod — a modified version of **Elaina Baileys**:
+**WhatsApp Baileys** (`xvnsync/xbaileys`) is a refork / remod of **Elaina Baileys**, originally developed by [rexxzyid](https://github.com/rexxzyid).
+
+I took the original project as the foundation and developed it further to fit my own needs — refining the codebase, adjusting features, and maintaining it under my own direction as a personal fork. The goal is to keep a version that stays practical for building WhatsApp bots and automation, while continuing to improve it over time.
+
+This project would not exist without the work of the original author and everyone who contributed to Elaina Baileys. Full credit and respect go to them.
+
+**Original project:**
 
 - GitHub: [rexxzyid/elaina-baileys](https://github.com/rexxzyid/elaina-baileys)
 - npm: [@rexxhayanasidev/elaina-baileys](https://www.npmjs.com/package/@rexxhayanasidev/elaina-baileys)
 
-Full credit goes to the original author and contributors of Elaina Baileys.
+If you are looking for the original, unmodified version, please visit the links above.
 
 ---
 

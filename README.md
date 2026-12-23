@@ -2,6 +2,8 @@
 
 # WhatsApp Baileys
 
+<img src="https://e.top4top.io/p_38721hu6c1.jpg" alt="WhatsApp Baileys" width="100%" />
+
 **`@whiskeysockets/xbaileys`** — a custom WhatsApp Web API library built on top of Baileys, enhanced and modernized with a built-in MessageBuilder.
 
 <p>

@@ -33,6 +33,7 @@
 - [Creator](#creator)
 - [Contributor](#contributor)
 - [Connect](#connect)
+- [Credits](#credits)
 - [License](#license)
 
 ---
@@ -167,6 +168,17 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
 - **Telegram:** [t.me/luyatiem](https://t.me/luyatiem)
 - **Telegram Channel:** [t.me/aboutvin7x](https://t.me/aboutvin7x)
 - **WhatsApp Channel:** [whatsapp.com/channel/0029VbEGQYwFMqrOXqPPdz3W](https://whatsapp.com/channel/0029VbEGQYwFMqrOXqPPdz3W)
+
+---
+
+## Credits
+
+This project is a refork / remod — a modified version of **Elaina Baileys**:
+
+- GitHub: [rexxzyid/elaina-baileys](https://github.com/rexxzyid/elaina-baileys)
+- npm: [@rexxhayanasidev/elaina-baileys](https://www.npmjs.com/package/@rexxhayanasidev/elaina-baileys)
+
+Full credit goes to the original author and contributors of Elaina Baileys.
 
 ---
 

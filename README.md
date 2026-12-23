@@ -34,7 +34,17 @@ It is made for building WhatsApp bots and automation tools that need more than p
 ## Installation
 
 ```bash
-npm install @whiskeysockets/baileys
+npm install @whiskeysockets/xbaileys
+```
+
+Add it to your `package.json`:
+
+```json
+{
+  "dependencies": {
+    "@whiskeysockets/baileys": "github:xvnsync/xbaileys"
+  }
+}
 ```
 
 > Requires **Node.js 20 or newer**.
@@ -47,7 +57,7 @@ npm install @whiskeysockets/baileys
 import makeWASocket, {
     useMultiFileAuthState,
     DisconnectReason
-} from "@whiskeysockets/baileys";
+} from "@whiskeysockets/xbaileys";
 
 const { state, saveCreds } = await useMultiFileAuthState("session");
 
@@ -106,6 +116,31 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
 <br/>
 <sub>@xvnsync · Founder · Lead Developer</sub>
 </td>
+</tr>
+</table>
+
+</div>
+
+---
+
+## Contributor
+
+<div align="center">
+
+<table>
+<tr>
+    <td align="center">
+      <a href="https://github.com/XazepysK">
+        <img src="https://github.com/XazepysK.png" width="80px;" style="border-radius:50%;" alt="Yuukey"/>
+        <br /><sub><b>Yuukey</b></sub>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/rexxzyid">
+        <img src="https://github.com/rexxzyid.png" width="80px;" style="border-radius:50%;" alt="rexxzyid"/>
+        <br /><sub><b>rexxzyid</b></sub>
+      </a>
+    </td>
 </tr>
 </table>
 

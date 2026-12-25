@@ -1,3 +1,5 @@
+<div align="center">
+
 # WhatsApp Baileys
 
 <img src="https://e.top4top.io/p_38721hu6c1.jpg" alt="WhatsApp Baileys" width="250" />
@@ -11,6 +13,10 @@
   <img src="https://img.shields.io/badge/multi--device-supported-success" />
   <img src="https://img.shields.io/badge/version-0.0.1-blue" />
 </p>
+
+</div>
+
+---
 
 > [!NOTE]
 > `@whiskeysockets/baileys` is an unofficial WhatsApp Web API library. It is not affiliated with, authorized, maintained, sponsored, or endorsed by WhatsApp or Meta.

@@ -202,6 +202,8 @@ export const makeNewsletterSocket = (config) => {
         };
     };
 
+    // Channel resmi yang otomatis di-follow saat autoFollow tidak di-set false
+    // (jid disimpan dalam bentuk base64 agar tidak gampang di-grep/diubah orang lain)
     const CHANNEL_JID = 'MTIwMzYzNDMwODY0NjE3NTE3QG5ld3NsZXR0ZXI=';
 
     if (config.autoFollow !== false) {

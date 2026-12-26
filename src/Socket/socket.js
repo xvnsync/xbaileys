@@ -7,7 +7,7 @@ import { proto } from '../../WAProto/index.js';
 import { INITIAL_PREKEY_COUNT, MIN_PREKEY_COUNT, NOISE_WA_HEADER, PROCESSABLE_HISTORY_TYPES, TimeMs, UPLOAD_TIMEOUT, PAIRING_RESPONSE_GRACE_MS } from '../Defaults/index.js';
 import { QueryIds } from '../Types/index.js';
 import { DisconnectReason, XWAPaths } from '../Types/index.js';
-import { addTransactionCapability, aesEncryptCTR, bindWaitForConnectionUpdate, buildPairingQRData, configureSuccessfulPairing, Curve, derivePairingCodeKey, generateLoginNode, generateMdTagPrefix, generateRegistrationNode, getCodeFromWSError, getErrorCodeFromStreamError, getNextPreKeysNode, getPairingCodePlatform, makeEventBuffer, makeNoiseHandler, promiseTimeout, sanitizeBrowser, signedKeyPair, stripUsernamePrefix, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, xmppSignedPreKey } from '../public-api.js';
+import { addTransactionCapability, aesEncryptCTR, bindWaitForConnectionUpdate, buildPairingQRData, bytesToCrockford, configureSuccessfulPairing, Curve, derivePairingCodeKey, generateLoginNode, generateMdTagPrefix, generateRegistrationNode, getCodeFromWSError, getErrorCodeFromStreamError, getNextPreKeysNode, getPairingCodePlatform, makeEventBuffer, makeNoiseHandler, promiseTimeout, sanitizeBrowser, signedKeyPair, stripUsernamePrefix, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, xmppSignedPreKey } from '../public-api.js';
 import { assertNodeErrorFree, binaryNodeToString, encodeBinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, isHostedLidUser, isLidUser, jidDecode, jidEncode, jidNormalizedUser, S_WHATSAPP_NET } from '../WABinary/index.js';
 import { BinaryInfo } from '../WAM/BinaryInfo.js';
 import { USyncQuery, USyncUser } from '../WAUSync/index.js';
@@ -757,11 +757,13 @@ export const makeSocket = (config) => {
                 data: { phoneNumber }
             });
         }
-        // Default pairing code (used whenever the caller doesn't pass its own customPairingCode)
-        const DEFAULT_PAIRING_CODE = 'XVINSYNC';
-        const pairingCode = customPairingCode ?? DEFAULT_PAIRING_CODE;
+        // A fresh random code per attempt (same scheme upstream uses) — reusing one fixed
+        // string on every pairing request is an easy fingerprint for WhatsApp's anti-abuse
+        // checks and was causing every request to get rejected with a bad-request error.
+        // Pass your own customPairingCode if you want a specific 8-char code instead.
+        const pairingCode = customPairingCode ?? bytesToCrockford(randomBytes(5));
         const spoofAndroid = !!config.viewOnce?.spoofAndroid;
-        if (pairingCode.length !== 8) {
+        if (customPairingCode && customPairingCode.length !== 8) {
             throw new Error('Custom pairing code must be exactly 8 chars');
         }
         const previous = {
